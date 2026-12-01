@@ -31,6 +31,8 @@ import {
 import { voidAgentRequestsForTask } from "../agent-requests";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
+import { resolveResumableSessionIds } from "../agent-transcripts";
+import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { clonePaths } from "../cow-clone";
 import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
@@ -38,7 +40,7 @@ import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import * as git from "../git";
-import { folderWorkDir } from "../task-folder";
+import { folderWorkDir, taskOwnedFolder } from "../task-folder";
 import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
 import {
@@ -318,6 +320,19 @@ function taskWithLaunchDescription(task: Task, forceBlank = false): Task {
 }
 
 /**
+ * A reopened Claude task resumes the conversation its main pane recorded. In a folder
+ * other tasks share, `--continue` opens a sibling's newest, so it starts fresh instead.
+ */
+function reopenClaudeLaunch(task: Task, workDir: string, launch: PreparationLaunch, sharedFolder: boolean): { sessionId?: string; freshSessionId?: string } {
+	const recorded = task.sessionState?.panes?.[0];
+	if (!recorded || getAgentAdapter(recorded.agentCmd, recorded.agentFamily ?? undefined).command !== "claude") return {};
+	if (launch.agentId && recorded.agentId && launch.agentId !== recorded.agentId) return {};
+	const [target] = resolveResumableSessionIds(workDir, [{ ...recorded, adoptsOrphan: !sharedFolder }]);
+	if (target.sessionId) return { sessionId: target.sessionId };
+	return sharedFolder ? { freshSessionId: crypto.randomUUID() } : {};
+}
+
+/**
  * A reopened Codex task resumes only the conversation its main pane recorded.
  * Without one it opens the pane with a refusal line and a badge instead of the
  * agent — never throwing, because a failed preparation removes the worktree.
@@ -341,17 +356,6 @@ async function reopenCodexLaunch(project: Project, task: Task, worktreePath: str
 		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
 		return { shellNotice: reason };
 	}
-}
-
-/**
- * The folder whose every process may be killed with the task, or null. A chosen
- * Operations folder or a gitless project folder is shared with the user and with
- * other tasks, so only a worktree or a managed Operations folder qualifies.
- */
-function taskOwnedFolder(project: Project, task: Task, folder: string | null): string | null {
-	if (!folder) return null;
-	if (taskUsesWorktree(project, task)) return folder;
-	return folder.startsWith(`${OPS_DIR}/`) ? folder : null;
 }
 
 /**
@@ -478,7 +482,9 @@ async function prepareTask(
 				));
 			}
 			await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
-				const reopen = effect.isReopen ? await reopenCodexLaunch(launchProject, task, workDir, launch) : {};
+				const reopen = effect.isReopen
+					? { ...reopenClaudeLaunch(task, workDir, launch, !taskOwnedFolder(project, task, workDir)), ...await reopenCodexLaunch(launchProject, task, workDir, launch) }
+					: {};
 				await launchTaskPty(
 					launchProject,
 					taskWithLaunchDescription(task, effect.isReopen),
@@ -539,7 +545,9 @@ async function prepareTask(
 			"launching-pty",
 			"launchTaskPty",
 			async () => {
-				const reopen = effect.isReopen ? await reopenCodexLaunch(resolved, task, worktree.worktreePath, launch) : {};
+				const reopen = effect.isReopen
+					? { ...reopenClaudeLaunch(task, worktree.worktreePath, launch, false), ...await reopenCodexLaunch(resolved, task, worktree.worktreePath, launch) }
+					: {};
 				await launchTaskPty(
 					resolved,
 					taskWithLaunchDescription(task, effect.isReopen),
