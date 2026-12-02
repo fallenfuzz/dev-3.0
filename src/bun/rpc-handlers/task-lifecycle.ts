@@ -1103,6 +1103,9 @@ async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
 		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(r.dialog.notRunning ? { notRunning: true } : {}),
+		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
 		...(r.dialog.noTaskView ? { noTaskView: true } : {}),
 	}));
 }
@@ -1123,6 +1126,9 @@ async function listPendingCancellationRequests(): Promise<AgentCancellationReque
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
 		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(r.dialog.notRunning ? { notRunning: true } : {}),
+		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
 	}));
 }
 
@@ -1142,6 +1148,9 @@ async function listPendingResetRequests(): Promise<AgentCancellationRequest[]> {
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
 		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
+		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(r.dialog.notRunning ? { notRunning: true } : {}),
+		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
 		...(r.dialog.branchKept ? { branchKept: true } : {}),
 	}));
 }
