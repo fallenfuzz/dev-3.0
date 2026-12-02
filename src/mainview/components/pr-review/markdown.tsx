@@ -16,7 +16,8 @@ import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTa
 import { pathLinkLabel } from "../../text-path-links";
 import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
-import { PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
+import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
+import { parseGitHubRef } from "../../../shared/github-refs";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -171,6 +172,9 @@ export function MarkdownContent({
 			const target = unprotect(href);
 			const taskRef = target ? parseRefUri(target) : null;
 			if (taskRef) return <TaskRefLink taskRef={taskRef}>{children}</TaskRefLink>;
+			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
+			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
+			if (githubRef) return <GitHubRefLink githubRef={githubRef} />;
 			// Tokens are dev3's own task text; PR Markdown from outside authors never probes the disk.
 			const pathRef = taskText && target ? parsePathRefUri(target) : null;
 			if (pathRef) {

@@ -3,6 +3,7 @@ import { useT } from "../i18n";
 import { isElectrobun } from "../rpc";
 import { activateTaskPrRef } from "../task-ref-open";
 import { findRefsInText, formatRef, refUri, type TaskPrRef } from "../../shared/task-refs";
+import { findGitHubRefsInText, formatGitHubRef, gitHubRefUrl, type GitHubRef } from "../../shared/github-refs";
 import type { TaskPRBadgeInfo } from "../../shared/types";
 import { useTaskPrRefPreview } from "../task-ref-preview";
 import { TaskRefHoverCard } from "./TaskRefPreviewCard";
@@ -77,6 +78,29 @@ export function TaskRefLink({ taskRef, contextProjectId, taskId, children, previ
 	return taskRef.kind === "task"
 		? <TaskRefHoverCard refUri={uri} contextProjectId={projectId}>{link}</TaskRefHoverCard>
 		: <PrRefPopover number={taskRef.number} refUri={uri} contextProjectId={projectId}>{link}</PrRefPopover>;
+}
+
+/**
+ * An `owner/repo#N` mention as the same chip, opening on GitHub. Hover reads the
+ * issue or PR through gh, lazily, as the board's GitHub account.
+ */
+export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: { githubRef: GitHubRef; contextProjectId?: string; preview?: boolean }) {
+	const t = useT();
+	const scope = useContext(TaskRefScopeContext);
+	const projectId = contextProjectId ?? scope.projectId;
+	const token = formatGitHubRef(githubRef);
+	const onClick = (event: MouseEvent) => {
+		// Same as a task ref: the link wins a click inside a clickable row.
+		event.preventDefault();
+		event.stopPropagation();
+		window.open(gitHubRefUrl(githubRef), "_blank", "noopener,noreferrer");
+	};
+	const link = (
+		<button type="button" onClick={onClick} className={REF_CHIP_CLASS} aria-label={t("githubRef.open", { ref: token })} data-github-ref={token}>
+			{token}
+		</button>
+	);
+	return preview ? <TaskRefHoverCard refUri={token} contextProjectId={projectId}>{link}</TaskRefHoverCard> : link;
 }
 
 /** A `<pr:N>` gets the same status popover as a card's PR badge, loaded on first open. */
@@ -157,9 +181,10 @@ const PATH_CHIP_CLASS = REF_CHIP_CLASS.replace("font-semibold", "font-medium");
 type TextPart =
 	| string
 	| { kind: "ref"; ref: TaskPrRef; key: number }
+	| { kind: "github"; ref: GitHubRef; key: number }
 	| { kind: "path"; raw: string; path: string; line?: number; key: number; label?: string };
 
-/** Split plain text into strings, reference links, path tokens and path candidates. Pure, so it is unit-testable. */
+/** Split plain text into strings, reference links, GitHub mentions, path tokens and path candidates. Pure, so it is unit-testable. */
 export function splitTaskText(text: string, paths = true): TextPart[] {
 	const parts: TextPart[] = [];
 	const pushText = (chunk: string, offset: number) => {
@@ -181,6 +206,10 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 		end: match.end,
 		part: { kind: "ref", ref: match.ref, key: match.start },
 	}));
+	// A mention goes in before the path scan, or `owner/repo` would read as a relative path.
+	for (const match of findGitHubRefsInText(text)) {
+		tokens.push({ start: match.start, end: match.end, part: { kind: "github", ref: match.ref, key: match.start } });
+	}
 	if (paths) {
 		for (const match of findPathRefsInText(text)) {
 			const { line, ...file } = match.ref;
@@ -190,8 +219,8 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 				part: { kind: "path", raw: match.raw, path: pathRefUri(file), line, key: match.start, label: `${file.path}${line ? `:${line}` : ""}` },
 			});
 		}
-		tokens.sort((a, b) => a.start - b.start);
 	}
+	tokens.sort((a, b) => a.start - b.start);
 	let cursor = 0;
 	for (const token of tokens) {
 		if (token.start < cursor) continue;
@@ -213,7 +242,7 @@ interface TaskRefTextProps {
 }
 
 /**
- * Agent-written plain text with every `<seq:N>` / `<pr:N>` and every existing file
+ * Agent-written plain text with every `<seq:N>` / `<pr:N>`, `owner/repo#N` and existing file
  * path turned into a link. Renders inline fragments only, so it drops into any
  * existing `whitespace-pre-wrap` container without changing its layout.
  */
@@ -222,6 +251,7 @@ export function TaskRefText({ text, contextProjectId, taskId, preview, pathLinks
 	if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
 	return parts.map((part, i) => {
 		if (typeof part === "string") return <Fragment key={`t${i}`}>{part}</Fragment>;
+		if (part.kind === "github") return <GitHubRefLink key={`g${part.key}`} githubRef={part.ref} contextProjectId={contextProjectId} preview={preview} />;
 		if (part.kind === "ref") {
 			return <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />;
 		}
