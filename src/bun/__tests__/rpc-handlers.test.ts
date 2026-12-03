@@ -1,3 +1,5 @@
+import { lastTurn } from "../extra-agent-exit-state";
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
@@ -188,8 +190,10 @@ vi.mock("../pty-server", () => ({
 	getSessionBackend: vi.fn(() => "tmux"),
 	isNativeSessionSettling: vi.fn(() => false),
 	tmuxSessionExists: vi.fn(() => true),
-	splitAndRunCommand: vi.fn(async () => "%6"),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
+	listPaneWindows: vi.fn(() => Promise.resolve([])),
+	installPaneExitedHooks: vi.fn(() => Promise.resolve()),
+	refreshStalePaneExitedHooks: vi.fn(() => Promise.resolve()),
 	getPtyPort: vi.fn(() => 9999),
 	getSessionProjectId: vi.fn(() => null),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -238,6 +242,12 @@ const mockNativePanes = {
 	setNativeTaskPaneLayout: vi.fn(async (..._args: any[]) => null as any),
 };
 vi.mock("../native-task-panes", () => mockNativePanes);
+
+// The real column splitter drives the tmux mock in spawn tests; wake tests stub it per describe.
+vi.mock("../agent-column", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../agent-column")>();
+	return { ...actual, splitAgentColumnPane: vi.fn(actual.splitAgentColumnPane) };
+});
 
 /** The native arm of the seam: its best answer is `unconfirmed`, never `delivered`. */
 const mockSendPromptToNativePane = vi.fn(async () => ({ status: "unconfirmed", reason: "unacknowledged" }) as any);
@@ -520,9 +530,10 @@ const {
 	portableReadKey,
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
+const { splitAgentColumnPane } = await import("../agent-column");
 const {
 	handlePaneExited,
-	nativeHunterColumnRatios,
+	routePaneExited,
 	launchColumnAgent,
 	tmuxAction,
 	tmuxKillPane,
@@ -11486,8 +11497,59 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, expect.objectContaining({
 			agentId: "builtin-claude",
 			configId: "claude-default",
+			sessionState: { panes: [expect.objectContaining({ main: false })] },
 		}));
 		expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: updatedTask });
+	});
+
+	describe("column placement", () => {
+		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
+		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
+		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0, ""].join("\t");
+
+		function arrangeSpawn(panes: string[], rows: string[]) {
+			const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: panes.map(paneEntry) } as never });
+			(data.getProject as any).mockResolvedValue(makeProject());
+			(data.getTask as any).mockResolvedValue(task);
+			(data.updateTask as any).mockResolvedValue(task);
+			(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
+			mockSpawn.mockImplementation((args: string[]) => {
+				if (args.includes("list-panes")) return reply(rows.join("\n"));
+				if (args.includes("split-window")) return reply("%7");
+				return reply("");
+			});
+		}
+		const tmuxCalls = (verb: string) => mockSpawn.mock.calls.map((c) => c[0] as string[]).filter((argv) => argv.includes(verb));
+		const spawn = () => handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
+
+		it("splits the main agent pane to the right for the first extra agent, never the focused pane", async () => {
+			arrangeSpawn(["%1"], [rowText("%1", 0, 0, 200, 50), rowText("%5", 0, 0, 10, 10).replace("@1", "@2")]);
+			await spawn();
+
+			const split = tmuxCalls("split-window");
+			expect(split).toHaveLength(1);
+			expect(split[0]).toEqual(expect.arrayContaining(["-h", "-l", "50%", "-t", "%1"]));
+			expect(tmuxCalls("select-layout")).toHaveLength(0);
+			expect(tmuxCalls("resize-pane")).toHaveLength(0);
+		});
+
+		it("splits locally, without resizing, when a pane run shares the window", async () => {
+			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 30), rowText("%6", 100, 31, 100, 19)]);
+			await spawn();
+
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-t", "%2"]));
+			expect(tmuxCalls("split-window")[0]).not.toContain("-f");
+			expect(tmuxCalls("resize-pane")).toHaveLength(0);
+		});
+
+		it("splits the bottom pane of the column and evens out its rows for the next one", async () => {
+			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 50), rowText("%6", 0, 51, 99, 8).replace("@1", "@2")]);
+			await spawn();
+
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
+			expect(tmuxCalls("resize-pane").map((argv) => argv.slice(-4))).toEqual([["-t", "%2", "-y", "25"]]);
+			expect(tmuxCalls("select-layout")).toHaveLength(0);
+		});
 	});
 
 	it("a spawn with no AWS profile pick runs on the task's own; an explicit None stays None", async () => {
@@ -11607,7 +11669,7 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(write).toBeDefined();
 		expect(write[2].sessionState.panes).toHaveLength(1);
 		expect(write[2].sessionState.panes[0]).toMatchObject({ paneId: "%7", agentId: "builtin-claude", configId: "claude-default" });
-		expect(write[2].sessionState.panes[0]).not.toHaveProperty("main");
+		expect(write[2].sessionState.panes[0]).toHaveProperty("main", false);
 	});
 });
 
@@ -12027,6 +12089,8 @@ describe("handlers.spawnBugHuntersInTask", () => {
 			sessionState: {
 				panes: [
 					expect.objectContaining({
+						main: false,
+						hunter: true,
 						paneId: "%10",
 						agentId: "hunter-agent",
 						configId: "hunter-config",
@@ -12262,7 +12326,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		expect(persistedTask.sessionState?.panes).toEqual([mainParked]);
 	});
 
-	it("does not flag the hunter pane entry as the task's main pane", async () => {
+	it("writes `main: false` on the hunter pane entry", async () => {
 		const project = makeProject();
 		let persistedTask = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt" });
 		(data.getProject as any).mockResolvedValue(project);
@@ -12277,7 +12341,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		await launchTmuxHunters(1);
 
 		expect(persistedTask.sessionState?.panes).toEqual([expect.objectContaining({ paneId: "%10" })]);
-		expect(persistedTask.sessionState?.panes?.[0]).not.toHaveProperty("main");
+		expect(persistedTask.sessionState?.panes?.[0]).toHaveProperty("main", false);
 	});
 
 	it("throws when task has no worktree", async () => {
@@ -12449,12 +12513,6 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 		expect(heightPercents(rects)).toEqual({
 			"pane-1": 100, "pane-2": 17, "pane-3": 17, "pane-4": 17, "pane-5": 17, "pane-6": 17, "pane-7": 17,
 		});
-	});
-
-	it("computes the column ratios that make each hunter equal", () => {
-		expect(nativeHunterColumnRatios(1)).toEqual([]);
-		expect(nativeHunterColumnRatios(3)).toEqual([1 / 3, 1 / 2]);
-		expect(nativeHunterColumnRatios(6)).toEqual([1 / 6, 1 / 5, 1 / 4, 1 / 3, 1 / 2]);
 	});
 
 	it("delivers the hunter prompt through the native pane, not through send-keys", async () => {
@@ -12844,6 +12902,19 @@ describe("resumeTaskSession — the Resume Session path dev3 agent resume reuses
 		expect(writes.some((patch) => patch.hibernated !== undefined)).toBe(false);
 	});
 
+	it("forgets the task's `dev3 agent exit` state while the old terminal is torn down, and no other task's", async () => {
+		const task = arrange([LIVE], [`${LIVE}.jsonl`]);
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+		(pty.hasSession as any).mockReturnValue(true);
+		lastTurn.set(`${task.id}:%1`, { event: "Stop", at: 1 });
+		lastTurn.set("other-task:%1", { event: "Stop", at: 1 });
+
+		await handlers.resumeTask({ taskId: task.id, restart: true });
+
+		expect([...lastTurn.keys()]).toEqual(["other-task:%1"]);
+		lastTurn.clear();
+	});
+
 	it("checks the task's own workspace before a restart, so an own worktree gets its .git link checked", async () => {
 		const task = arrange([LIVE], [`${LIVE}.jsonl`], { ownWorktree: true });
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
@@ -13003,7 +13074,7 @@ describe("resumeTaskSession — the Resume Session path dev3 agent resume reuses
 		const task = arrange([LIVE, DEAD], [`${LIVE}.jsonl`, `${DEAD}.jsonl`]);
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
-		vi.mocked(pty.splitAndRunCommand).mockRejectedValueOnce(new Error("split failed"));
+		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("split failed"));
 		await expect(handlers.resumeTask({ taskId: task.id, restart: true })).rejects.toThrow("some agent panes could not be restored");
 		expect(vi.mocked(data.updateTask).mock.calls.some((call) => call[2].sessionState?.panes[1]?.sessionId === DEAD)).toBe(true);
 	});
@@ -13039,10 +13110,12 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 		(pty.hasSession as any).mockReturnValue(false);
 		(pty.getPtyPort as any).mockReturnValue(9999);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
-		vi.mocked(pty.splitAndRunCommand).mockResolvedValueOnce("%2").mockResolvedValueOnce("%3");
+		const ids = ["%2", "%3"];
+		vi.mocked(splitAgentColumnPane).mockImplementation(async () => ({ backend: "tmux", paneId: ids.shift() ?? "%9" }));
 	});
 
 	afterEach(() => {
+		vi.mocked(splitAgentColumnPane).mockReset();
 		(readdirSync as any).mockImplementation(() => []);
 		(existsSync as any).mockImplementation(() => true);
 		(statSync as any).mockImplementation(() => ({ isDirectory: () => true, isFile: () => true, mode: 0o755, size: 0 }));
@@ -13178,7 +13251,6 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 
 	it("fails an extra pane whose agent record is gone instead of launching its saved command", async () => {
 		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
-		vi.mocked(pty.splitAndRunCommand).mockReset(); // drop the ids beforeEach queued: nothing splits here
 		seedStore([NEWEST, MAIN]);
 		(data.getTask as any).mockResolvedValue(makeTask({
 			worktreePath: WORKTREE,
@@ -13196,7 +13268,7 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 				expect.objectContaining({ index: 0, status: "resumed" }),
 				expect.objectContaining({ index: 1, status: "failed", detail: expect.stringContaining("Agent not found: deleted-agent") }),
 			] } });
-			expect(pty.splitAndRunCommand).not.toHaveBeenCalled();
+			expect(splitAgentColumnPane).not.toHaveBeenCalled();
 		} finally {
 			resolve.mockImplementation(original);
 		}
@@ -13389,7 +13461,11 @@ describe("resume reuses the AWS profile a pane launched with", () => {
 });
 
 describe("resume keeps a pane on the project folder's own login", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+	});
+	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
 
 	it("passes the pane's mark to every resumed pane and keeps it on the panes", async () => {
 		const project = makeProject();
@@ -13418,8 +13494,10 @@ describe("resume keeps a pane on the project folder's own login", () => {
 });
 
 describe("restartTask and resume with a stored account or a refused launch", () => {
+	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
 	beforeEach(async () => {
 		vi.clearAllMocks();
+		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 		(await import("../rpc-handlers/tmux-pty/task-launch")).resetStaleAccountNoticesForTests();
 	});
 	const claudePanes = [{ agentCmd: "claude", agentFamily: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "00000000-0000-4000-8000-0000c0de2799", accountId: "removed-account" }];
@@ -13510,9 +13588,11 @@ describe("resumeTask resumes the Codex conversations the selection engine chose"
 		const original = resolve.getMockImplementation();
 		resolve.mockResolvedValue({ command: "codex", extraEnv: {}, agentFamily: "codex" } as any);
 		restoreResolve = () => resolve.mockImplementation(original!);
+		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 	});
 	afterEach(() => {
 		restoreResolve();
+		vi.mocked(splitAgentColumnPane).mockReset();
 		vi.mocked(chooseTaskCodexConversations).mockReset().mockResolvedValue(new Map());
 	});
 	const sessionId = "00000000-0000-4000-8000-0000c0de2704";
@@ -13646,6 +13726,26 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("builtin-codex", "codex-default", expect.anything(), expect.objectContaining({ sessionId }));
 	});
 
+	it("keeps `main: false` on the survivor when the main pane exits, so no extra is promoted to main", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const extra = { ...stalePane, paneId: "%2", sessionId: "extra-session", main: false };
+		const { project, task } = arrange([main, extra]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%2"]);
+		await handlePaneExited(task.id, "%1");
+		const panes = (await data.getTask(project, task.id)).sessionState!.panes;
+		expect(panes).toEqual([extra]);
+		expect(mainPaneEntry(panes)).toBeUndefined();
+	});
+
+	it("clears the exited pane's `dev3 agent exit` state and no other pane's", async () => {
+		const { task } = arrange([stalePane]);
+		lastTurn.set(`${task.id}:%5`, { event: "Stop", at: 1 });
+		lastTurn.set(`${task.id}:%6`, { event: "Stop", at: 1 });
+		await handlePaneExited(task.id, "%5");
+		expect([...lastTurn.keys()]).toEqual([`${task.id}:%6`]);
+		lastTurn.clear();
+	});
+
 	it("a hook from %6 moves the entry there, so %5's exit keeps it and a later wake resumes it under its own store", async () => {
 		const { project, task } = arrange([stalePane]);
 		const followed = placePaneSession([stalePane], "%6", sessionId, null);
@@ -13682,6 +13782,93 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 	});
 });
 
+describe("routePaneExited routes by pane id as well as by session", () => {
+	beforeEach(() => vi.clearAllMocks());
+	const entry = (paneId: string) => ({ agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: `s-${paneId}`, paneId });
+	const mainA = { ...entry("%0"), main: true };
+	const mainB = { ...entry("%1"), main: true };
+	const agentB = entry("%7");
+
+	function arrange() {
+		const project = makeProject();
+		const taskA = makeTask({ id: "task-a", sessionState: { panes: [mainA] } });
+		const taskB = makeTask({ id: "task-b", sessionState: { panes: [mainB, agentB] } });
+		mockTaskWrites(taskA, taskB);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([taskA, taskB]);
+		// What each task's own tmux session still holds after the Agents window went away.
+		vi.mocked(pty.listPaneIds).mockImplementation(async (taskId: string) => (taskId === "task-a" ? ["%0"] : ["%1"]));
+		return { project };
+	}
+
+	it("reconciles the task that owns the pane even when the session in the URL is another task's", async () => {
+		const { project } = arrange();
+		await routePaneExited("task-a", "%7");
+		expect((await data.getTask(project, "task-b")).sessionState?.panes).toEqual([mainB]);
+		expect((await data.getTask(project, "task-a")).sessionState?.panes).toEqual([mainA]);
+	});
+
+	it("still reconciles the pane's owner when the session is unknown", async () => {
+		const { project } = arrange();
+		await routePaneExited(null, "%7");
+		expect((await data.getTask(project, "task-b")).sessionState?.panes).toEqual([mainB]);
+	});
+
+	it("reconciles a task once when the session task and the pane owner are the same", async () => {
+		arrange();
+		await routePaneExited("task-b", "%7");
+		expect(pty.listPaneIds).toHaveBeenCalledTimes(1);
+		expect(pty.listPaneIds).toHaveBeenCalledWith("task-b", expect.any(String));
+	});
+
+	describe("which pane owners are reconciled besides the session's task", () => {
+		const owner = (id: string, extra: Partial<Task> = {}) => makeTask({ id, sessionState: { panes: [{ ...entry("%7"), main: true }] }, ...extra });
+
+		function arrangeOwners(session: Task) {
+			const tasks = [
+				session,
+				owner("active-same"),
+				owner("completed-stale", { status: "completed" }),
+				owner("cancelled-stale", { status: "cancelled" }),
+				owner("hibernated", { hibernated: true }),
+				owner("other-socket", { tmuxSocket: "dev3-side" }),
+			];
+			mockTaskWrites(...tasks);
+			vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+			vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+			vi.mocked(data.loadTasks).mockResolvedValue(tasks);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1"]);
+		}
+		const reconciled = () => vi.mocked(pty.listPaneIds).mock.calls.map((call) => call[0]).sort();
+
+		it("skips stale, hibernated and other-socket tasks holding the same pane id, keeps an active same-socket one", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["active-same", "session-task"]);
+		});
+
+		it("uses the default socket when the session is unknown", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited(null, "%7");
+			expect(reconciled()).toEqual(["active-same"]);
+		});
+
+		it("follows the session task's own socket", async () => {
+			arrangeOwners(makeTask({ id: "session-task", tmuxSocket: "dev3-side", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["other-socket", "session-task"]);
+		});
+	});
+
+	it("still reconciles the session's task when the owner lookup fails", async () => {
+		arrange();
+		vi.mocked(data.loadTasks).mockRejectedValue(new Error("disk"));
+		await routePaneExited("task-b", "%7");
+		expect(pty.listPaneIds).toHaveBeenCalledWith("task-b", expect.any(String));
+	});
+});
+
 describe("handlePaneExited restores the task-level agent from the main pane", () => {
 	beforeEach(() => vi.clearAllMocks());
 	const main = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "claude-opus", sessionId: "s-main", paneId: "%0" };
@@ -13701,6 +13888,66 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		const { project, task } = arrange([main, extra], "claude-kimi", ["%0"]);
 		await handlePaneExited(task.id, "%1");
 		expect(await data.getTask(project, task.id)).toMatchObject({ agentId: "builtin-claude", configId: "claude-opus" });
+	});
+
+	it("adopts a null-pane entry although a shell of an extra tab is also live", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@4" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
+	});
+
+	it("adopts the main pane in the initial window although the only recorded live pane is an agent in a tab", async () => {
+		const unplaced = { ...main, paneId: null };
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([unplaced, tabbed], "claude-opus", ["%1", "%12", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%12", windowId: "@4" }, { paneId: "%9", windowId: "@6" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }, tabbed]);
+	});
+
+	it("does not adopt a null-pane entry when a second unmatched pane lives in the same window", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@1" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("does not adopt when the pane-to-window map is unknown and several panes are live", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("adopts a null-pane entry when it is the only live pane", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
+	});
+
+	it("keeps both entries when a shell pane exits in window 0 while an agent runs in another window", async () => {
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([main, tabbed], "claude-opus", ["%0", "%12"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([main, tabbed]);
+		expect(pty.listPaneIds).toHaveBeenCalledWith(task.id, expect.any(String));
+	});
+
+	it("does not list the pane-to-window map on an exit with no unplaced entry", async () => {
+		const { task } = arrange([main, extra], "claude-opus", ["%0", "%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect(pty.listPaneWindows).not.toHaveBeenCalled();
+	});
+
+	it("drops only the agent of the window that exited", async () => {
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([main, tabbed], "claude-opus", ["%0"]);
+		await handlePaneExited(task.id, "%12");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([main]);
 	});
 
 	it("pushes the restored agent to the renderer", async () => {
@@ -18996,5 +19243,40 @@ describe("launchers refuse a missing worktree before touching anything", () => {
 		await expect(handlers.runScript({ taskId: "task-1", projectId: "proj-1", scriptName: "build", source: "package", placement: "right" } as never))
 			.rejects.toThrow(workspaceGuard.TaskWorkspaceUnavailableError);
 		expect(mockSpawn.mock.calls.some(([cmd]) => Array.isArray(cmd) && (cmd.includes("split-window") || cmd.includes("new-window")))).toBe(false);
+	});
+});
+
+describe("handlers.getUpdateRestartContext", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("counts only tasks with an agent working right now", async () => {
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([
+			makeTask({ id: "live", status: "in-progress" }),
+			makeTask({ id: "review", status: "review-by-ai" }),
+			makeTask({ id: "asleep", status: "in-progress", hibernated: true }),
+			makeTask({ id: "waiting", status: "user-questions" }),
+			makeTask({ id: "exited", status: "in-progress", worktreePath: "/wt", runtimeState: { runtime: "running", updatedAt: 1 }, agentExitedAt: "2026-11-13T10:00:00.000Z" }),
+		]);
+
+		const result = await handlers.getUpdateRestartContext();
+
+		expect(result.workingTasks).toBe(2);
+	});
+});
+
+describe("handlers.rendererHeartbeat", () => {
+	it("feeds the focus tracker, and a goodbye removes the client from it", async () => {
+		const { resetClientBeats, sampleClients } = await import("../focus-tracker");
+		resetClientBeats();
+		await handlers.rendererHeartbeat({
+			clientId: "remote-tab", sinceLastBeatMs: 2_000, visible: true, hiddenSinceLastBeat: false, terminals: 0,
+			frameErrorPanes: 0, desktop: false, focused: true, inputIdleMs: 0, projectId: "proj-1", taskId: "task-1",
+		});
+		expect(sampleClients(Date.now())).toEqual([expect.objectContaining({ focused: true, desktop: false, projectId: "proj-1", taskId: "task-1" })]);
+
+		await handlers.rendererHeartbeatStop({ clientId: "remote-tab" });
+		expect(sampleClients(Date.now())).toEqual([]);
 	});
 });

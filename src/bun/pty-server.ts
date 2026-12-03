@@ -22,6 +22,7 @@ import {
 import type { NativeStreamRole } from "../shared/native-terminal-stream";
 import { NativeBridgeJournal, NativeClientLease } from "./native-terminal-bridge";
 import { randomUUID } from "node:crypto";
+import { forgetTaskExitState } from "./extra-agent-exit-state";
 import { createLogger } from "./logger";
 import { SHARED_MEDIA_ROUTE, serveSharedMedia } from "./shared-media-stream";
 import { FILE_LINK_ROUTE, serveFileLink } from "./file-links";
@@ -46,6 +47,7 @@ import { batchWindowMs, isBackedUp } from "./pty-backpressure";
 import { forgetSession, noteBytesIn, noteFlush, noteQueued, noteWindow } from "./pty-throughput";
 import { ptyOutputRecorder } from "./freeze-diagnostics/pty-output";
 import { PTY_WS_CLOSE } from "../shared/pty-ws-close-codes";
+import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import { nativeTaskSessionId, type TerminalLaunchSpec } from "./task-terminal-backend";
 import {
 	tmux,
@@ -61,6 +63,10 @@ import {
 	parseWindowLayout,
 	PANE_ID_FORMAT,
 	WINDOW_OVERVIEW_FORMAT,
+	WINDOW_NAME_FORMAT,
+	PANE_WINDOW_FORMAT,
+	SESSION_OVERVIEW_FORMAT,
+	parseDev3SessionName,
 	PANE_GEOMETRY_FORMAT,
 	STATUS_GEOMETRY_FORMAT,
 	TMUX_TASK_TITLE_OPTION,
@@ -260,7 +266,7 @@ export function registerBackpressureProbe(sessionKey: string, probe: () => numbe
 }
 let onPtyDiedCallback: ((taskId: string) => void) | null = null;
 let onBellCallback: ((taskId: string) => void) | null = null;
-let onPaneExitedCallback: ((taskId: string, paneId: string) => void) | null = null;
+let onPaneExitedCallback: ((taskId: string | null, paneId: string) => void) | null = null;
 let onOsc52CopyCallback: ((payload: { taskId: string; text: string; len: number }) => void) | null = null;
 
 export function setOnPtyDied(fn: (taskId: string) => void): void {
@@ -271,7 +277,7 @@ export function setOnBell(fn: (taskId: string) => void): void {
 	onBellCallback = fn;
 }
 
-export function setOnPaneExited(fn: (taskId: string, paneId: string) => void): void {
+export function setOnPaneExited(fn: (taskId: string | null, paneId: string) => void): void {
 	onPaneExitedCallback = fn;
 }
 
@@ -352,7 +358,7 @@ export function createSession(
 	sessions.set(taskId, session);
 	// Spawn immediately in the background — don't wait for WS connection
 	try {
-		spawnPty(session, 220, 50);
+		spawnPty(session, DEFAULT_PTY_SIZE.cols, DEFAULT_PTY_SIZE.rows);
 	} catch (err) {
 		// A session that never spawned must not look recoverable/alive to callers.
 		// Propagate the launch failure so task preparation can revert to To Do and
@@ -483,7 +489,7 @@ export async function createNativeTaskSession(
 	cwd: string,
 	launch: TerminalLaunchSpec,
 	extraEnv: Record<string, string> = {},
-	size: { cols: number; rows: number } = { cols: 220, rows: 50 },
+	size: { cols: number; rows: number } = DEFAULT_PTY_SIZE,
 ): Promise<void> {
 	log.info("Creating native PTY session", {
 		taskId: taskId.slice(0, 8),
@@ -715,6 +721,7 @@ export async function ensureNativePanePtySession(
 }
 
 export function destroySession(taskId: string, fallbackSocket?: string): void {
+	forgetTaskExitState(taskId);
 	const session = sessions.get(taskId);
 
 	// A native session owns a host + shell tree instead of a tmux session; tearing
@@ -862,6 +869,7 @@ function destroyNativeSession(session: PtySession): Promise<void> {
  * that spawns and adopts nothing, so retries stay idempotent.
  */
 export async function destroyNativeTaskSession(taskId: string): Promise<void> {
+	forgetTaskExitState(taskId);
 	const session = sessions.get(taskId);
 	if (session?.backend === "native") {
 		releaseNativeSession(session);
@@ -891,6 +899,7 @@ export async function destroySessionAwaited(taskId: string, fallbackSocket?: str
 		destroySession(taskId, fallbackSocket);
 		return;
 	}
+	forgetTaskExitState(taskId);
 	releaseNativeSession(session);
 	// Unconfirmed teardown propagates on purpose: the caller is about to relaunch
 	// this exact session id, and failing here beats a confusing `session-exists`.
@@ -1014,43 +1023,105 @@ function paneIdOfSessionKey(key: string): string {
 // ── Pane helpers ─────────────────────────────────────────────────────
 
 /**
- * Create an additional pane in an existing tmux session by splitting, and run a command in it.
- * Returns the new pane ID, or null on failure.
- */
-export async function splitAndRunCommand(taskId: string, socket: string, command: string, cwd: string): Promise<string | null> {
-	const tmuxSessionName = taskSessionName(taskId);
-	try {
-		const { paneId } = await tmux.splitWindow({
-			target: tmuxSessionName,
-			orientation: "vertical",
-			cwd,
-			printPaneId: true,
-			command,
-			socket,
-		});
-		await tmux.selectLayout(tmuxSessionName, "tiled", { socket, bestEffort: true });
-		return paneId;
-	} catch (err) {
-		if (err instanceof TmuxError) {
-			log.warn("splitAndRunCommand failed", { taskId: shortId(taskId), exitCode: err.exitCode });
-		} else {
-			log.warn("splitAndRunCommand error", { taskId: shortId(taskId), error: String(err) });
-		}
-		return null;
-	}
-}
-
-/**
  * List all pane IDs in a tmux session.
  * Returns an array of pane IDs (e.g. ["%0", "%5"]), or empty on failure / session gone.
  */
 export async function listPaneIds(taskId: string, socket: string = DEFAULT_TMUX_SOCKET): Promise<string[]> {
 	const tmuxSessionName = computeTmuxSessionName(taskId, "task");
 	try {
-		const rows = await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSessionName, socket });
+		const rows = await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSessionName, scope: "session", socket });
 		return rows.map((row) => row.paneId).filter(Boolean);
 	} catch {
 		return [];
+	}
+}
+
+/** Pane id and window id of every pane of a task's session; [] on failure or a gone session. */
+export async function listPaneWindows(taskId: string, socket: string = DEFAULT_TMUX_SOCKET): Promise<Array<{ paneId: string; windowId: string }>> {
+	try {
+		return await tmux.listPanes(PANE_WINDOW_FORMAT, { target: computeTmuxSessionName(taskId, "task"), scope: "session", socket });
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The pane-exited hook command: tell the app over HTTP that a pane exited, so its dead
+ * entry leaves sessionState. `#{hook_pane}` is the exited pane (`#{pane_id}` would be the
+ * active one); the quotes keep the shell off the `&`, `|| true` covers a closing app.
+ */
+function paneExitedHookCommand(tmuxSessionName: string): string {
+	return `run-shell "curl -s '${ptyHttpUrl(ptyWsPort, `/pane-exited?session=${tmuxSessionName}&pane=#{hook_pane}`)}' || true"`;
+}
+
+/**
+ * Give EVERY window of a session the pane-exited hook: tmux resolves it from the CURRENT window,
+ * so one unhooked tab silences it. `window-linked` covers windows that appear later (any command);
+ * the loop covers those that exist. Why: decisions/2026/11/29/tmux-pane-exited-hook-every-window.md
+ */
+export async function installPaneExitedHooks(tmuxSessionName: string, socket: string): Promise<void> {
+	const command = paneExitedHookCommand(tmuxSessionName);
+	try {
+		await tmux.setSessionHook(tmuxSessionName, "window-linked", `set-hook -w pane-exited "${command.replace(/["\\]/g, "\\$&")}"`, { socket, bestEffort: true });
+		const windows = await tmux.listWindows(WINDOW_NAME_FORMAT, { target: tmuxSessionName, socket });
+		for (const { windowId } of windows) {
+			await tmux.setWindowHook(windowId, "pane-exited", command, { socket, bestEffort: true });
+		}
+	} catch (err) {
+		log.warn("Failed to set pane-exited hooks (non-fatal)", { tmuxSession: tmuxSessionName, error: String(err) });
+	}
+}
+
+/** `#{hook_pane}` reaches the URL unescaped, so a decoder turns "%10" into a control character: read it raw. */
+export function rawPaneIdParam(search: string): string | null {
+	return search.match(/[?&]pane=(%\d+)(?:&|$)/)?.[1] ?? null;
+}
+
+const HOOK_PORT = /:\/\/[^/:'"\s]+:(\d+)\/pane-exited/;
+
+/** A dev3 app answers a bare GET /pane-exited with "ok" and does nothing. */
+async function pingPaneExitedPort(port: number): Promise<boolean> {
+	try {
+		const res = await fetch(ptyHttpUrl(port, "/pane-exited"), { signal: AbortSignal.timeout(300) });
+		return res.ok && (await res.text()) === "ok";
+	} catch {
+		return false;
+	}
+}
+
+/** The app port a session's hook names: its `window-linked` hook, or else the first window hook (older apps set only that). */
+async function hookPortOf(session: string, socket: string): Promise<number> {
+	const fromSession = HOOK_PORT.exec(await tmux.showHooks(session, { socket }))?.[1];
+	if (fromSession) return Number(fromSession);
+	for (const { windowId } of await tmux.listWindows(WINDOW_NAME_FORMAT, { target: session, socket })) {
+		const fromWindow = HOOK_PORT.exec(await tmux.showHooks(windowId, { socket, window: true }))?.[1];
+		if (fromWindow) return Number(fromWindow);
+	}
+	return 0;
+}
+
+/**
+ * tmux runs the hook of its best session, so a task or project-terminal session with no hook or one on a dead
+ * app port can swallow another task's exit. Re-point such sessions at this app; a live
+ * foreign instance keeps its own. `skipSession` was just refreshed by the caller. Best-effort.
+ */
+export async function refreshStalePaneExitedHooks(socket: string = DEFAULT_TMUX_SOCKET, skipSession?: string): Promise<void> {
+	const alive = new Map<number, Promise<boolean>>();
+	const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket }).catch(() => []);
+	for (const { name } of rows) {
+		const kind = parseDev3SessionName(name)?.kind;
+		if (name === skipSession || (kind !== "task" && kind !== "project-terminal")) continue;
+		try {
+			const port = await hookPortOf(name, socket);
+			if (port === ptyWsPort) continue;
+			if (port) {
+				if (!alive.has(port)) alive.set(port, pingPaneExitedPort(port));
+				if (await alive.get(port)) continue;
+			}
+			await installPaneExitedHooks(name, socket);
+		} catch (err) {
+			log.warn("Failed to check a session's pane-exited hook (non-fatal)", { tmuxSession: name, error: String(err) });
+		}
 	}
 }
 
@@ -1969,21 +2040,7 @@ async function configureTmux(tmuxSessionName: string, socket: string): Promise<v
 	// the always-on window bar. Drop it so the session inherits the global value.
 	await tmux.unsetOption(`=${tmuxSessionName}:`, "status", { socket, bestEffort: true });
 
-	// Set pane-exited hook — when any pane in this session exits, notify the app
-	// via HTTP so the dead pane entry can be removed from sessionState.
-	// pane-exited is a window-level hook (-w flag required).
-	// #{hook_pane} expands to the pane that triggered the hook (the exited one).
-	// #{pane_id} would give the *active* pane instead — wrong target.
-	// Single quotes around the URL prevent shell interpretation of &.
-	// || true prevents errors if the app isn't running (e.g. during shutdown).
-	try {
-		await tmux.setWindowHook(tmuxSessionName, "pane-exited",
-			`run-shell "curl -s '${ptyHttpUrl(ptyWsPort, `/pane-exited?session=${tmuxSessionName}&pane=#{hook_pane}`)}' || true"`,
-			{ socket, bestEffort: true },
-		);
-	} catch (err) {
-		log.warn("Failed to set pane-exited hook (non-fatal)", { tmuxSession: tmuxSessionName, error: String(err) });
-	}
+	await installPaneExitedHooks(tmuxSessionName, socket);
 
 	log.info("tmux config applied", { tmuxSession: tmuxSessionName, configPath: activeTmuxConfigPath() });
 }
@@ -2128,17 +2185,6 @@ function spawnPty(session: PtySession, cols: number, rows: number): void {
 					}
 				},
 			},
-			// No session env here: the client that happens to start the server makes
-			// its process env the server-global env every later session inherits —
-			// that is how one task's DEV3_TASK_SEQ reached every Repo terminal.
-			processEnv: {
-				TERM: "xterm-256color",
-				// Ensure tmux knows the client supports UTF-8.
-				// macOS .app bundles inherit a minimal env without LANG;
-				// without it tmux replaces non-ASCII chars with underscores.
-				LANG: process.env.LANG || "en_US.UTF-8",
-				HOME: process.env.HOME || "/",
-			},
 		});
 		log.debug("PTY: Bun.spawn returned", { taskId: shortId(session.taskId), pid: proc.pid, msSinceSpawn: Date.now() - spawnStartedAt });
 	} catch (err) {
@@ -2274,15 +2320,13 @@ const ptyServer = Bun.serve({
 			// Handle pane-exited notifications from tmux hook
 			if (url.pathname === "/pane-exited") {
 				const sessionName = url.searchParams.get("session");
-				const paneId = url.searchParams.get("pane");
+				const paneId = rawPaneIdParam(url.search);
 				if (sessionName && paneId) {
+					// tmux resolves the hook from the current window, so the session may be absent or
+					// another task's: the pane id is routed on its own.
 					const taskId = findTaskIdByTmuxSession(sessionName);
-					if (taskId) {
-						log.info("Pane exited", { taskId: shortId(taskId), paneId, sessionName });
-						onPaneExitedCallback?.(taskId, paneId);
-					} else {
-						log.debug("Pane exited for unknown session", { sessionName, paneId });
-					}
+					log.info("Pane exited", { taskId: taskId ? shortId(taskId) : null, paneId, sessionName });
+					onPaneExitedCallback?.(taskId, paneId);
 				}
 				return new Response("ok");
 			}

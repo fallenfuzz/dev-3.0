@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 
 const tmp = vi.hoisted(() => {
 	const { mkdtempSync } = require("node:fs") as typeof import("node:fs");
@@ -50,6 +50,12 @@ const runGit = vi.fn(async (_cmd: string[], cwd: string) => {
 	return { ok: true, stdout: files.join("\0"), stderr: "" };
 });
 vi.mock("../../git", () => ({ run: (...args: unknown[]) => runGit(...(args as [string[], string])) }));
+
+// Extra folders per project id; the real resolver would read this machine's Claude settings.
+const extraFolders = vi.hoisted(() => ({} as Record<string, { path: string; exists: boolean }[]>));
+vi.mock("../../project-folders", () => ({
+	resolveProjectFolders: vi.fn(async (project: { id: string }) => extraFolders[project.id] ?? []),
+}));
 
 const wsl = vi.hoisted(() => ({ isWslHost: vi.fn(() => false), openOnWindowsHost: vi.fn(async (_path: string) => {}) }));
 vi.mock("../../wsl-host", () => wsl);
@@ -187,6 +193,7 @@ describe("resolveTerminalPaths", () => {
 				paths: [escape, inward],
 			});
 			expect(resolved[escape]).toBeNull();
+			// Same answer as a dangling link, so the link cannot probe what exists outside the roots.
 			expect(await appHandlers.readFilePreview({ path: escape })).toEqual({ kind: "not-found" });
 			await expect(appHandlers.openTerminalPath({ path: escape, mode: "system" })).rejects.toThrow(
 				/outside the allowed directories/,
@@ -277,11 +284,24 @@ describe("readFilePreview", () => {
 
 	it("refuses paths outside the home dir and registered projects", async () => {
 		expect(await appHandlers.readFilePreview({ path: "/etc/hosts" })).toEqual({
-			kind: "not-found",
+			kind: "outside-allowed",
 		});
 		await expect(
 			appHandlers.openTerminalPath({ path: "/etc/hosts", mode: "system" }),
 		).rejects.toThrow(/outside the allowed/);
+	});
+
+	it.skipIf(process.platform === "win32")("opens a file in a project's existing extra folder, never one in a missing or root folder", async () => {
+		try {
+			extraFolders["proj-2"] = [{ path: "/", exists: true }, { path: "/etc", exists: false }];
+			expect(await appHandlers.readFilePreview({ path: "/etc/hosts" })).toEqual({ kind: "outside-allowed" });
+			extraFolders["proj-2"] = [{ path: "/etc", exists: true }];
+			expect((await appHandlers.readFilePreview({ path: "/etc/hosts" })).kind).toBe("text");
+			const { resolved } = await appHandlers.resolveTerminalPaths({ paths: ["/etc/hosts"] });
+			expect(resolved["/etc/hosts"]).toEqual({ path: "/etc/hosts", kind: "file" });
+		} finally {
+			delete extraFolders["proj-2"];
+		}
 	});
 
 });
@@ -447,10 +467,39 @@ describe("suffixLookupPath", () => {
 
 describe("isUnder", () => {
 	it("matches below a root with the host's separator, Windows included", () => {
-		expect(isUnder("C:\\Users\\me\\wt\\a.png", "C:\\Users\\me", "\\")).toBe(true);
-		expect(isUnder("C:\\Users\\meow\\a.png", "C:\\Users\\me", "\\")).toBe(false);
-		expect(isUnder("/home/me/wt/a.png", "/home/me", "/")).toBe(true);
-		expect(isUnder("/home/meow/a.png", "/home/me", "/")).toBe(false);
+		expect(isUnder("C:\\Users\\me\\wt\\a.png", "C:\\Users\\me", win32)).toBe(true);
+		expect(isUnder("C:\\Users\\meow\\a.png", "C:\\Users\\me", win32)).toBe(false);
+		expect(isUnder("/home/me/wt/a.png", "/home/me", posix)).toBe(true);
+		expect(isUnder("/home/meow/a.png", "/home/me", posix)).toBe(false);
+	});
+
+	it("ignores case and slash direction on Windows only", () => {
+		expect(isUnder("c:\\users\\me\\wt\\a.png", "C:\\Users\\Me", win32)).toBe(true);
+		expect(isUnder("C:\\Users\\me\\proj\\a.md", "C:/Users/me/proj", win32)).toBe(true);
+		expect(isUnder("C:\\Users\\me\\proj", "c:/users/me/proj/", win32)).toBe(true);
+		expect(isUnder("C:\\Users\\me\\project2\\a.md", "C:/Users/me/proj", win32)).toBe(false);
+		expect(isUnder("D:\\Users\\me\\a.md", "C:\\Users\\me", win32)).toBe(false);
+		expect(isUnder("/home/Me/a.md", "/home/me", posix)).toBe(false);
+	});
+
+	it("folds only ASCII case, so a Kelvin sign is not a K", () => {
+		expect(isUnder("C:\\Users\\\u212Aate\\a.md", "C:\\Users\\Kate", win32)).toBe(false);
+	});
+
+	it("refuses a relative or empty root instead of anchoring it at the cwd", () => {
+		expect(isUnder(join(process.cwd(), "a.md"), "")).toBe(false);
+		expect(isUnder(join(process.cwd(), "proj", "a.md"), "proj")).toBe(false);
+		expect(isUnder("C:\\proj\\a.md", "proj", win32)).toBe(false);
+	});
+
+	it("uses the host's path module by default", () => {
+		expect(isUnder(join(homedir(), "a.md"), homedir())).toBe(true);
+		expect(isUnder(join(homedir(), "a.md"), `${homedir()}/`)).toBe(true);
+	});
+
+	it("never lets a dot-dot segment climb out of the root", () => {
+		expect(isUnder("C:\\Users\\me\\..\\other\\a.md", "C:\\Users\\me", win32)).toBe(false);
+		expect(isUnder("/home/me/../other/a.md", "/home/me", posix)).toBe(false);
 	});
 });
 

@@ -12,7 +12,7 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
-import { CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** One subcommand of a command group (e.g. `task create`). */
 export interface SubcommandHelp {
@@ -99,7 +99,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "spawn",
-				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--reason <text>] [--json]",
+				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json]",
 				summary: "Add one agent pane to a running task, sharing its existing worktree.",
 				details: [
 					"--task <id>     Target task, or the current worktree's task. Supports seq:<N>.",
@@ -109,6 +109,7 @@ const COMMANDS: CommandHelp[] = [
 					"Preset-defined credentials and provider routing still apply.",
 					"--prompt <text> Initial instructions; - reads stdin, @file reads a file.",
 					"--handoff       Also retell the target task's latest conversation.",
+					"--window [name] Open the agent in its own tab (default Agents, shared; found or created) instead of a split. tmux only.",
 					"--json          Print pane ID, backend, agent/config IDs and handoff result.",
 					"--reason <text> Why you ask, shown in the approval dialog (plain text, max 500 chars).",
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
@@ -144,6 +145,20 @@ const COMMANDS: CommandHelp[] = [
 					`From another task's worktree, asks the user to approve in the app; decline exits ${CLI_EXIT_CODE_LAUNCH_DECLINED}.`,
 					"Outside a task worktree, runs directly, as if the user had clicked the button.",
 					"A retry while the dialog is open joins it; it never resumes twice.",
+				],
+			},
+			{
+				name: "exit",
+				usage: "dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]",
+				summary: "End an extra agent's session after its current turn; the task and its main agent keep running.",
+				details: [
+					"Without --agent it closes the agent that runs this command; end your turn right after it returns.",
+					"--agent <handle> Close another extra agent of the task; the handle is the one `dev3 pane list` prints.",
+					"The command only schedules the exit. The agent is asked to quit once its turn ends and its pane then closes;",
+					"the conversation stays on disk, and a task note records how to resume it.",
+					"Asks the user first; Settings -> Tasks & Board can turn it off for the agent's own task only. Decline exits 10. A pane with no turn end within 5 minutes is closed hard.",
+					`The task's main agent or the AI Review agent cannot be closed: the main agent exits ${CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT}, anything that is not an extra agent exits ${CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA}.`,
+					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled.",
 				],
 			},
 		],
@@ -957,15 +972,16 @@ const COMMANDS: CommandHelp[] = [
 				usage: "dev3 projects list [--json]",
 				summary: "List all configured projects with their spaces (default subcommand).",
 				details: [
-					"--json   One object per project: id, name, path, kind, defaultBaseBranch, spaces [{id, name}].",
+					"--json   One object per project: id, name, path, kind, defaultBaseBranch, gitWorkflow, spaces [{id, name}].",
 				],
 			},
 			{
 				name: "add",
-				usage: 'dev3 projects add <path> [--name "..."] [--space <id|name>]... [--new-space "..."]... [--no-space] [--init] [--json]',
-				summary: "Register an existing local git repo as a project, optionally placing it in spaces.",
+				usage: 'dev3 projects add <path> [--name "..."] [--space <id|name>]... [--new-space "..."]... [--no-space] [--init | --no-git-workflow] [--json]',
+				summary: "Register an existing local git repo, or a plain folder, as a project, optionally placing it in spaces.",
 				details: [
-					"<path>                 The repo folder; relative paths resolve against the current directory.",
+					"<path>                 The project folder, a git repo unless --no-git-workflow; relative paths",
+					"                       resolve against the current directory.",
 					"                       A git URL is refused — use `dev3 projects clone <url>`.",
 					"--name \"...\"           Project name (default: the folder name).",
 					"--space <id|name>      Join an existing space: its id, an sp_ prefix from `spaces list`,",
@@ -975,6 +991,11 @@ const COMMANDS: CommandHelp[] = [
 					"                       but one removed earlier and added again keeps the spaces it had.",
 					"--init                 Not a git repo, or no commit yet: git init and make a first commit",
 					"                       holding only a placeholder .dev3/README.md (none of your files).",
+					"--no-git-workflow      Add the folder with the git workflow off: no repo or commit needed,",
+					"                       tasks share the folder with no worktree or branch each. A git repo",
+					"                       keeps its default branch for when the workflow is switched on later.",
+					"                       Cannot be combined with --init. A folder that already is a project",
+					"                       keeps its setting: change it with `dev3 projects set gitWorkflow`.",
 					"--json                 Print {outcome, project, createdSpaces}.",
 					"Spaces are checked before anything is written: a bad --space adds nothing (exit 34).",
 					"A folder that already is a project changes nothing and exits 33, printing that project.",
@@ -1455,14 +1476,14 @@ const COMMANDS: CommandHelp[] = [
 	},
 	{
 		name: "install-hooks",
-		summary: "Install agent hooks, or remove global Cursor usage hooks.",
+		summary: "Install agent hooks, or remove global Cursor hooks.",
 		subcommands: [],
 		usage: "dev3 install-hooks [--remove-cursor]",
 		details: [
 			"Writes Claude Code and Codex status hooks into the current worktree.",
 			"Codex hook hashes are calculated automatically and scoped to each launched session.",
-			"Cursor usage hooks are installed only when ~/.cursor already exists, or when dev3 launches Cursor.",
-			"--remove-cursor removes only dev3's global Cursor usage hooks; preserves custom hooks and settings.",
+			"Cursor status and usage hooks (~/.cursor/hooks.json) are installed only when ~/.cursor already exists, or when dev3 launches Cursor.",
+			"--remove-cursor removes only dev3's global Cursor hooks; preserves custom hooks and settings.",
 			"Removal works outside a worktree and without the app running. Launching Cursor from dev3 installs them again.",
 		],
 	},

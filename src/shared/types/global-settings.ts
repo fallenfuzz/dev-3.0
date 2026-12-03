@@ -375,6 +375,8 @@ export interface GlobalSettings {
 	 * applied to the completion dialog: that one destroys a worktree.
 	 */
 	agentLaunchAutoApproveMinutes?: number;
+	/** When false, a same-task request closes without asking; a request from another task always asks. Undefined ⇒ ask. */
+	confirmExtraAgentClose?: boolean;
 	/** Where the CPU and disk readouts turn yellow / red. Sparse: absent keys use the defaults. */
 	resourceLevels?: Partial<ResourceLevels>;
 	/** Inactivity before a hibernation suggestion; absent uses 24 hours, 0 disables. */
@@ -495,7 +497,9 @@ export type FilePreviewResult =
 	| { kind: "binary"; size: number }
 	| { kind: "too-large"; size: number }
 	| { kind: "directory" }
-	| { kind: "not-found" };
+	| { kind: "not-found" }
+	/** No allowed root covers the path, so it was never looked up. */
+	| { kind: "outside-allowed" };
 
 export interface TipState {
 	snoozedUntil: number; // timestamp — all tips hidden until this time

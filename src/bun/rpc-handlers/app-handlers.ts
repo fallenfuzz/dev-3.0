@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
 import { getLaunchLocationIssue as detectLaunchLocation, installBundleCopy, scheduleRelaunch } from "../launch-location";
 import { readHostClipboardImage } from "../clipboard-image-reader";
+import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
@@ -37,7 +38,8 @@ import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
-import { forgetRendererClient, recordRendererHeartbeat } from "../renderer-watchdog";
+import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
+import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
 import { loadSharedArtifactContent, loadSharedArtifactDownload, sharedArtifactDownloadKind, sharedArtifactHtmlPath, sharedArtifactLinkScope } from "../shared-artifacts";
@@ -910,6 +912,12 @@ async function uploadFileBase64(params: { projectId: string; base64: string; fil
 	});
 }
 
+async function resolveDroppedFilePath(params: DroppedFile): Promise<string | null> {
+	const path = resolveDragPath(params);
+	log.info("← resolveDroppedFilePath", { resolved: path !== null });
+	return path;
+}
+
 async function readImageBase64(params: { path: string }): Promise<{ dataUrl: string } | null> {
 	log.info("→ readImageBase64", { path: params.path });
 	if (!isFullyQualifiedPath(params.path, process.platform)) {
@@ -1182,8 +1190,14 @@ export const appHandlers = {
 	interfaceOnboarding,
 	logRendererError,
 	logRendererDiagnostic,
-	rendererHeartbeat: recordRendererHeartbeat,
-	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => forgetRendererClient(clientId),
+	rendererHeartbeat: (beat: RendererBeat) => {
+		recordRendererHeartbeat(beat);
+		recordClientBeat(beat);
+	},
+	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
+		forgetRendererClient(clientId);
+		forgetClientBeat(clientId);
+	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
 	quitApp,
 	getLaunchLocationIssue,
@@ -1223,6 +1237,7 @@ export const appHandlers = {
 	previewUpdatePopover,
 	pasteClipboardImage,
 	uploadFileBase64,
+	resolveDroppedFilePath,
 	uploadImageBase64,
 	readImageBase64,
 	getSharedMediaUrl,

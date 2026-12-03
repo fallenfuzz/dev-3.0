@@ -287,6 +287,7 @@ const terminal = {
 	"quickShell.open": "Quick Shell",
 	"quickShell.tooltipWithShortcut": "Quick Shell \u2014 new scratch in Operations (\u2318\u21e7`)",
 	"fileDrop.uploadFailed": "File upload failed: {error}",
+	"fileDrop.tooLargePathInserted": "{name} is over 100 MB, so it was not uploaded. Its original path was inserted instead.",
 	"imagePaste.failed": "Couldn't paste the image from the clipboard. Save it as a file and drag it in instead.",
 
 	// Touch composer (mobile input mode)
@@ -305,7 +306,7 @@ const terminal = {
 	"terminal.pathLinkFolderBrowser": "Folders can't be opened from the browser — use the desktop app.",
 	"terminal.pathLinkOpenFailed": "Couldn't open path: {error}",
 	"terminal.legacyTmuxServer": "Task terminals still run on a tmux server from an earlier dev-3.0 run, so they can lose access to Documents or Desktop. They switch to the fixed setup when that server restarts: close every task terminal, or log out.",
-	"terminal.staleTmuxServerDeleted": "Task terminals run on a tmux server whose dev-3.0 copy was deleted, so they will lose access to Documents, Desktop and Full Disk Access the next time macOS rechecks it. Restart terminals once no agent is mid-turn.",
+	"terminal.staleTmuxServerDeleted": "Task terminals run on a tmux server whose dev-3.0 copy was deleted or replaced by an update, so macOS can cut their access to Documents, Desktop and Full Disk Access at its next check. Restart terminals once no agent is mid-turn.",
 	"terminal.staleTmuxServerElsewhere": "Task terminals run on a tmux server from another dev-3.0 copy. They lose access to Documents and Desktop once that copy is deleted. Restart terminals to move them to this one.",
 	"terminal.staleTmuxServerIncompatible": "Task terminals run on a tmux server from a tmux version this dev-3.0 can't drive, so new terminals may fail to open. Restart terminals once no agent is mid-turn.",
 	"terminal.restartTerminals": "Restart terminals",
@@ -343,6 +344,7 @@ const terminal = {
 	"terminal.linkSheetCopyFailed": "Couldn't copy. Select the text above and copy it by hand.",
 	"terminal.filePreviewLoading": "Loading preview…",
 	"terminal.filePreviewNotFound": "File not found — it may have been moved or deleted.",
+	"terminal.filePreviewOutsideAllowed": "This file is outside the folders dev3 can open.",
 	"terminal.filePreviewViewerCrashed": "This file viewer crashed and cannot show this file.",
 	"terminal.filePreviewViewerCrashedFallback": "This file viewer crashed, so the built-in preview is shown instead.",
 	"terminal.filePreviewBinary": "Binary file ({size}) — no preview available.",

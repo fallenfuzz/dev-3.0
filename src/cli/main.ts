@@ -49,6 +49,7 @@ import { handleAgyHook } from "./commands/agy-hook";
 import { handleCodexHook } from "./commands/codex-hook";
 import { handleCopilotHook } from "./commands/copilot-hook";
 import { handleCursorUsage } from "./commands/cursor-usage";
+import { handleCursorHook } from "./commands/cursor-hook";
 import { handleExtensionHook } from "./commands/extension-hook";
 import { handleClaudePrompt } from "./commands/claude-prompt";
 import { handleClaudePreTool } from "./commands/claude-pre-tool";
@@ -75,9 +76,10 @@ Auto-detects project and task from the worktree context.
 Commands:
   dev3 secret run --env NAME -- command [args...]  Ask for a secret in the app; run once, discard output
   dev3 agent list [--json]              List agent and preset IDs for managed launches
-  dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--json]
+  dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--json]
   dev3 agent resume [--task <id>] [--allow-agent-latest] [--json]
                                          Add one managed agent to an existing task (asks for approval from a task worktree)
+  dev3 agent exit [--agent <handle>] [--task <id>] [--json]  An extra agent ends its own session after its turn (or closes another extra agent)
   dev3 current [--brief]                Show current project, task, status
                                          (--brief: hide the full description if you already have it in your prompt)
   dev3 task show [--task <id>] [--notes] [--history] [--json]  Full task details
@@ -175,11 +177,11 @@ Commands:
   dev3 config export                     Export settings to .dev3/config.json
   dev3 doctor [--json]                   Check install health (app bundle, tmux shim, brew state); works without the app running
   dev3 doctor --processes [--json]       Which task owns each native terminal host/shell (seq, pane, role, pid, liveness)
-  dev3 install-hooks [--remove-cursor]   Install agent hooks, or remove global Cursor usage hooks
+  dev3 install-hooks [--remove-cursor]   Install agent hooks, or remove global Cursor hooks
   dev3 install-skills                    Install agent skills globally
   dev3 projects list [--json]           List all projects with the spaces they belong to
-  dev3 projects add <path> [--name "..."] [--space <id|name>]... [--new-space "..."]... [--no-space] [--init] [--json]
-                                         Register a local git repo as a project, optionally in spaces (exit 33 if already registered)
+  dev3 projects add <path> [--name "..."] [--space <id|name>]... [--new-space "..."]... [--no-space] [--init | --no-git-workflow] [--json]
+                                         Register a local git repo (or, with --no-git-workflow, a plain folder) as a project (exit 33 if already registered)
   dev3 projects clone <git-url> [--dir <parent>] [--name "..."] [--space ...] [--new-space ...] [--no-space] [--json]
                                          Clone a repo into the app's clone folder (or --dir) and register it
   dev3 projects get [<key>] [--project <id>] [--json]  Machine-local Project Settings switches (gitWorkflow, storageRoot, ...)
@@ -348,6 +350,16 @@ async function main(): Promise<void> {
 		// protocol, and stays successful when the app is offline — a non-zero exit
 		// here is fail-closed on preToolUse and would block Copilot's tool call.
 		return await handleCopilotHook(
+			rawArgs[2] ?? "",
+			await Bun.stdin.text(),
+			socketPath || context?.socketPath || null,
+			context,
+		);
+	}
+	if (command === "hook" && subcommand === "cursor") {
+		// Internal lifecycle adapter for Cursor's user-level hooks; always prints
+		// `{}` and exits 0, so a status-sync failure never blocks Cursor.
+		return await handleCursorHook(
 			rawArgs[2] ?? "",
 			await Bun.stdin.text(),
 			socketPath || context?.socketPath || null,

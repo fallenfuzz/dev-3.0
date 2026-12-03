@@ -53,6 +53,20 @@ interface SocketOpt {
 	socket?: string;
 }
 
+/**
+ * Process env of an attached tmux client. The packaged app has no TERM, and a
+ * client without one exits at once. No session env goes here: the client that
+ * starts the server makes its env the server-global one every session inherits.
+ */
+function attachedClientEnv(): Record<string, string> {
+	return {
+		TERM: "xterm-256color",
+		// macOS .app bundles have no LANG; without it tmux turns non-ASCII into "_".
+		LANG: process.env.LANG || "en_US.UTF-8",
+		HOME: process.env.HOME || "/",
+	};
+}
+
 /** Options common to fire-and-forget commands. */
 interface CommandOpts extends SocketOpt {
 	/** Swallow a non-zero tmux exit (TmuxError) — launch failures still throw. */
@@ -345,11 +359,10 @@ export class TmuxClient {
 		envFlags?: Record<string, string>;
 		command?: string;
 		terminal: { cols: number; rows: number; data: (terminal: unknown, data: string | Uint8Array) => void };
-		/** Environment for the client PROCESS itself (not the session env). */
-		processEnv?: Record<string, string>;
 	} & SocketOpt): SpawnedProcess {
 		this.assertPaneCwd(opts.cwd);
-		this.startServerIfMissing(opts.socket, opts.configFile, { ...process.env, ...opts.processEnv });
+		const clientEnv = attachedClientEnv();
+		this.startServerIfMissing(opts.socket, opts.configFile, { ...process.env, ...clientEnv });
 		const args = ["-f", opts.configFile, "new-session"];
 		if (opts.attachIfExists) args.push("-A");
 		args.push("-c", opts.cwd);
@@ -362,7 +375,7 @@ export class TmuxClient {
 		try {
 			return this.spawnFn(argv, {
 				terminal: opts.terminal,
-				env: withoutLaunchTaskWiring(opts.processEnv ?? process.env),
+				env: withoutLaunchTaskWiring(clientEnv),
 				cwd: tmuxClientCwd(),
 			});
 		} catch (err) {
@@ -424,6 +437,8 @@ export class TmuxClient {
 		orientation: SplitOrientation;
 		/** `-b`: place the new pane before (above/left of) the target. */
 		before?: boolean;
+		/** `-f`: the new pane spans the full window height (horizontal) or width (vertical). */
+		full?: boolean;
 		/** `-l`: size of the new pane, e.g. "40%" or "20". */
 		size?: string;
 		/** `-P -F #{pane_id}`: print the new pane id. */
@@ -439,6 +454,7 @@ export class TmuxClient {
 		this.assertPaneCwd(opts.cwd);
 		const args = ["split-window", "-d", opts.orientation === "vertical" ? "-v" : "-h"];
 		if (opts.before) args.push("-b");
+		if (opts.full) args.push("-f");
 		if (opts.size) args.push("-l", opts.size);
 		if (opts.printPaneId || opts.focus) args.push("-P", "-F", PANE_ID_FORMAT.formatString);
 		for (const [key, value] of Object.entries(opts.env ?? {})) {
@@ -578,6 +594,14 @@ export class TmuxClient {
 	/** `next-layout -t`. */
 	nextLayout(target: string, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["next-layout", "-t", target], opts);
+	}
+
+	/** `resize-pane -t <pane> [-x W] [-y H]` — set a pane's size in cells. */
+	resizePane(paneId: string, size: { width?: number; height?: number }, opts?: CommandOpts): Promise<void> {
+		const args = ["resize-pane", "-t", paneId];
+		if (size.width !== undefined) args.push("-x", String(size.width));
+		if (size.height !== undefined) args.push("-y", String(size.height));
+		return this.runCommand(opts?.socket, args, opts);
 	}
 
 	/** `resize-pane -Z -t` — toggle zoom on the target's window. */
@@ -871,6 +895,17 @@ export class TmuxClient {
 	async showOption(target: string, option: string, opts?: SocketOpt): Promise<string> {
 		const { stdout } = await this.runChecked(opts?.socket, ["show-options", "-v", "-q", "-t", target, option]);
 		return stdout.trim();
+	}
+
+	/** `show-hooks [-w] -t <target>` — a session's (or, with `window`, a window's) hooks, one `name[i] command` line each. */
+	async showHooks(target: string, opts?: SocketOpt & { window?: boolean }): Promise<string> {
+		const { stdout } = await this.runChecked(opts?.socket, ["show-hooks", ...(opts?.window ? ["-w"] : []), "-t", target]);
+		return stdout;
+	}
+
+	/** `set-hook -t <target> <hook> <command>` — a hook of the target's session (replaces index 0). */
+	setSessionHook(target: string, hook: string, command: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["set-hook", "-t", target, hook, command], opts);
 	}
 
 	/** `set-hook -wt <target> <hook> <command>` — window-scoped hook. */

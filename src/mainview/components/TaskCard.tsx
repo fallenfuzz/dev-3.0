@@ -133,7 +133,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 
 	const groupMembers = task.groupId ? (groupMembersProp ?? EMPTY_GROUP) : EMPTY_GROUP;
 
-	const preview = useTerminalPreview();
+	// Read at every open, the reopen after a seq/pr chip yields included.
+	const preview = useTerminalPreview({ canOpen: () => isActive && !menuOpen && !isShuttingDown });
 	const cardRef = useRef<HTMLDivElement>(null);
 
 	// Ports popover state
@@ -513,7 +514,6 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	}
 
 	function handleCardMouseEnter(e: React.MouseEvent) {
-		if (!isActive || menuOpen || isShuttingDown) return;
 		if (!cardRef.current) return;
 		preview.handlers.onMouseEnter(task.id, cardRef.current, e.target);
 	}
@@ -1130,6 +1130,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 					onCancel={handleQuickCancel}
 					menuTriggerRef={statusMenu.triggerRef}
 					touch={narrow}
+					parked={isHibernated || isAgentless}
 				/>
 
 				<div className="flex min-w-0 flex-1 flex-col px-3 pt-2.5">

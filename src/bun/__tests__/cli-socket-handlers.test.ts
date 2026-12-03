@@ -775,6 +775,15 @@ describe("agent.spawn account boundary", () => {
 	});
 });
 
+describe("agent.spawn window", () => {
+	it("rejects an empty, blank or non-string window before asking anybody", async () => {
+		for (const window of ["", "   ", 5]) {
+			const resp = await handleRequest(makeRequest("agent.spawn", { taskId: "test-task", agentId: null, configId: null, window }));
+			expect(resp, String(window)).toMatchObject({ ok: false, error: expect.stringContaining("window must be a non-empty string") });
+		}
+	});
+});
+
 describe("handleRequest dispatch", () => {
 	it("returns error for unknown method", async () => {
 		const resp = await handleRequest(makeRequest("unknown.method"));
@@ -870,6 +879,53 @@ describe("task.agentHook", () => {
 			expect(storedTask.status).toBe(initialStatus === "review-by-ai" ? "review-by-user" : "review-by-ai");
 		},
 	);
+
+	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ status: "user-questions" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator: any) => {
+			const { updates, result } = await mutator(storedTask);
+			storedTask = { ...storedTask, ...updates };
+			return { task: storedTask, result };
+		});
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "cursor", paneId: "%4", event,
+			}));
+			expect(response.ok).toBe(true);
+			storedTask = response.data as Task;
+		};
+		try {
+			await hook("UserPromptSubmit");
+			expect(storedTask.status).toBe("in-progress");
+			await hook("PostToolUse");
+			expect(storedTask.status).toBe("in-progress");
+			await hook("Stop");
+			expect(storedTask.status).toBe("review-by-user");
+			// The agent parks its own card, then still calls tools (attention, overview) before the
+			// turn ends: the park holds through them and the Stop, until the user's next prompt.
+			await hook("UserPromptSubmit");
+			storedTask = { ...storedTask, status: "user-questions" };
+			await hook("PostToolUse");
+			await hook("PostToolUse");
+			await hook("Stop");
+			expect(storedTask.status).toBe("user-questions");
+			await hook("UserPromptSubmit");
+			expect(storedTask.status).toBe("in-progress");
+			// An aborted turn (Esc) reports Interrupt and moves nothing.
+			await hook("Interrupt");
+			expect(storedTask.status).toBe("in-progress");
+			// AI review is never pulled back to working by a prompt or a tool.
+			storedTask = { ...storedTask, status: "review-by-ai" };
+			await hook("UserPromptSubmit");
+			await hook("PostToolUse");
+			expect(storedTask.status).toBe("review-by-ai");
+		} finally {
+			agentPromptLedger.reset();
+		}
+	});
 
 	it("gates an omp pane until the extension marks the approval's end; frees an agy pane on its own approval's end", async () => {
 		{
@@ -1381,12 +1437,12 @@ describe("projects.add / projects.clone / spaces.*", () => {
 			const { registerProject } = await import("../project-registration");
 
 			const resp = await handleRequest(makeRequest("projects.add", {
-				path: "/repos/app", init: true, spaces: ["Work / Side", 7], newSpaces: "not-a-list", noSpace: "yes",
+				path: "/repos/app", init: true, noGitWorkflow: "yes", spaces: ["Work / Side", 7], newSpaces: "not-a-list", noSpace: "yes",
 			}));
 
 			expect(resp.ok).toBe(true);
 			expect(registerProject).toHaveBeenCalledWith({
-				path: "/repos/app", name: undefined, init: true, spaces: ["Work / Side"], newSpaces: [], noSpace: false,
+				path: "/repos/app", name: undefined, init: true, noGitWorkflow: false, spaces: ["Work / Side"], newSpaces: [], noSpace: false,
 			});
 		}
 		vi.clearAllMocks();

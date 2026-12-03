@@ -278,6 +278,12 @@ describe("splitWindow / newWindow", () => {
 		await expect(failing.splitWindow({ target: "t", orientation: "vertical" })).rejects.toBeInstanceOf(TmuxError);
 	});
 
+	it("splits across the whole window with -f, ahead of -l and the target", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "%4\n" });
+		await client.splitWindow({ target: "%2", orientation: "horizontal", full: true, printPaneId: true });
+		expect(argvOf(spawnFn)).toEqual(["tmux", "-L", "dev3", "split-window", "-d", "-h", "-f", "-P", "-F", "#{pane_id}", "-t", "%2"]);
+	});
+
 	it("newWindow passes -n name and returns the pane id", async () => {
 		const { client, spawnFn } = makeClient({ stdout: "%3\n" });
 		const result = await client.newWindow({ target: "dev3-abc:", name: "make:test", printPaneId: true, cwd: "/wt", command: "cmd" });
@@ -386,7 +392,6 @@ describe("spawnAttachedSession", () => {
 			envFlags: { K: "v" },
 			command: "zsh",
 			terminal,
-			processEnv: { TERM: "xterm-256color" },
 		});
 		expect(proc).toBeDefined();
 		expect(argvOf(spawnFn)).toEqual([
@@ -415,6 +420,30 @@ describe("spawnAttachedSession", () => {
 			terminal: { cols: 1, rows: 1, data: vi.fn() },
 		})).toThrow(TmuxSpawnError);
 	});
+
+	it("gives the client TERM, LANG and HOME even when the app env has none of them", () => {
+		const saved = { TERM: process.env.TERM, LANG: process.env.LANG, HOME: process.env.HOME };
+		delete process.env.TERM;
+		delete process.env.LANG;
+		delete process.env.HOME;
+		try {
+			const { client, spawnFn } = makeClient();
+			client.spawnAttachedSession({
+				sessionName: "dev3-cl-abc",
+				configFile: "/tmp/conf",
+				cwd: "/wt",
+				terminal: { cols: 1, rows: 1, data: vi.fn() },
+			});
+			expect(spawnFn.mock.calls[0][1]).toMatchObject({
+				env: { TERM: "xterm-256color", LANG: "en_US.UTF-8", HOME: "/" },
+			});
+		} finally {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
 });
 
 describe("command methods build the documented argv", () => {
@@ -424,6 +453,8 @@ describe("command methods build the documented argv", () => {
 		["selectWindow", (c) => c.selectWindow("dev3-a:+"), ["select-window", "-t", "dev3-a:+"]],
 		["selectLayout", (c) => c.selectLayout("dev3-a", "tiled"), ["select-layout", "-t", "dev3-a", "tiled"]],
 		["nextLayout", (c) => c.nextLayout("dev3-a"), ["next-layout", "-t", "dev3-a"]],
+		["resizePane height", (c) => c.resizePane("%4", { height: 12 }), ["resize-pane", "-t", "%4", "-y", "12"]],
+		["resizePane both", (c) => c.resizePane("%4", { width: 80, height: 12 }), ["resize-pane", "-t", "%4", "-x", "80", "-y", "12"]],
 		["toggleZoom", (c) => c.toggleZoom("dev3-a"), ["resize-pane", "-Z", "-t", "dev3-a"]],
 		// -D/-U and no -d: exactly what tmux's own `}` / `{` run, so focus follows the pane.
 		["swapPaneStep next", (c) => c.swapPaneStep("dev3-a", "next"), ["swap-pane", "-D", "-t", "dev3-a"]],
@@ -445,6 +476,7 @@ describe("command methods build the documented argv", () => {
 		["setWindowOption", (c) => c.setWindowOption("@3", "@dev3_window_name", "logs"), ["set-option", "-w", "-t", "@3", "@dev3_window_name", "logs"]],
 		["unsetWindowOption", (c) => c.unsetWindowOption("@3", "@dev3_window_name"), ["set-option", "-w", "-u", "-t", "@3", "@dev3_window_name"]],
 		["setGlobalOption", (c) => c.setGlobalOption("@dev3_pane_dimming", "off"), ["set-option", "-g", "@dev3_pane_dimming", "off"]],
+		["setSessionHook", (c) => c.setSessionHook("dev3-a", "window-linked", "set-hook -w x y"), ["set-hook", "-t", "dev3-a", "window-linked", "set-hook -w x y"]],
 		["setWindowHook", (c) => c.setWindowHook("dev3-a", "pane-exited", "run-shell x"), ["set-hook", "-wt", "dev3-a", "pane-exited", "run-shell x"]],
 		["setEnvironment", (c) => c.setEnvironment("dev3-a", "K", "v"), ["set-environment", "-t", "dev3-a", "K", "v"]],
 		["removeEnvironment", (c) => c.removeEnvironment("dev3-a", "K"), ["set-environment", "-r", "-t", "dev3-a", "K"]],
@@ -457,6 +489,22 @@ describe("command methods build the documented argv", () => {
 			await run(client);
 			expect(argvOf(spawnFn), name).toEqual(["tmux", "-L", "dev3", ...expected]);
 		}
+	});
+});
+
+describe("showHooks", () => {
+	it("returns the session's hook lines as printed", async () => {
+		const line = `window-linked[0] set-hook -w pane-exited "run-shell \\"curl -s 'http://127.0.0.1:61806/pane-exited?session=dev3-a&pane=#{hook_pane}' || true\\""\n`;
+		const { client } = makeClient({ stdout: line });
+		expect(await client.showHooks("dev3-a")).toBe(line);
+	});
+});
+
+describe("showHooks window scope", () => {
+	it("passes -w for a window target", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "" });
+		await client.showHooks("@3", { window: true });
+		expect(argvOf(spawnFn)).toEqual(expect.arrayContaining(["show-hooks", "-w", "-t", "@3"]));
 	});
 });
 
@@ -895,7 +943,6 @@ describe("server pre-start hook", () => {
 			configFile: "/tmp/conf",
 			cwd: "/wt",
 			terminal: { cols: 1, rows: 1, data: vi.fn() },
-			processEnv: { TERM: "xterm-256color" },
 		});
 		expect(order).toEqual(["ensure", "spawn"]);
 		expect(ensureServer).toHaveBeenCalledWith(expect.objectContaining({
@@ -912,5 +959,26 @@ describe("server pre-start hook", () => {
 			socket: "s9",
 			configFile: activeTmuxConfigPath(),
 		}));
+	});
+
+	it("starts a missing server with the full app env plus the client env", () => {
+		const prevTerm = process.env.TERM;
+		delete process.env.TERM;
+		process.env.DEV3_TEST_PATH_MARK = "/opt/test-bin";
+		try {
+			const { client, ensureServer } = hookedClient();
+			client.spawnAttachedSession({
+				sessionName: "s",
+				configFile: "/tmp/conf",
+				cwd: "/wt",
+				terminal: { cols: 1, rows: 1, data: vi.fn() },
+			});
+			expect(ensureServer).toHaveBeenCalledWith(expect.objectContaining({
+				env: expect.objectContaining({ TERM: "xterm-256color", DEV3_TEST_PATH_MARK: "/opt/test-bin", PATH: process.env.PATH }),
+			}));
+		} finally {
+			delete process.env.DEV3_TEST_PATH_MARK;
+			if (prevTerm !== undefined) process.env.TERM = prevTerm;
+		}
 	});
 });

@@ -39,7 +39,7 @@ import type { AutoConfigureResult, BoardCopyFailureReason, BoardCopyOffer, Confi
 import type { CustomColumn, Label } from "./labels-columns";
 import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
-import type { BoardRef, BoardViewState } from "../board-view-state";
+import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
@@ -65,7 +65,17 @@ export type CliToastMessageKey =
 	| "kanban.launchAccountRemoved"
 	| "kanban.launchAwsProfileMissing"
 	| "kanban.awsProfilesChangedFromCli"
-	| "kanban.handoffHeldBehindPrompt";
+	| "kanban.handoffHeldBehindPrompt"
+	| "kanban.cleanupFailed"
+	| "kanban.cleanupFailedDeleted"
+	| "kanban.cleanupTimedOut"
+	| "kanban.cleanupTimedOutDeleted"
+	| "kanban.cleanupSessionGone"
+	| "kanban.cleanupSessionGoneDeleted"
+	| "kanban.cleanupNoStatus"
+	| "kanban.cleanupNoStatusDeleted"
+	| "kanban.cleanupCouldNotStart"
+	| "kanban.cleanupCouldNotStartDeleted";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -159,7 +169,7 @@ export type AppRPCSchema = {
 				params: { spaceId: string; projectIds: string[] };
 				response: Space;
 			};
-			/** Board-view selection and layouts of one project or space board (`board-views.json`). */
+			/** Board-view selection, layouts and named presets of one project or space board (`board-views.json`, `board-saved-views.json`). */
 			getBoardViewState: {
 				params: { board: BoardRef };
 				response: BoardViewState;
@@ -167,6 +177,11 @@ export type AppRPCSchema = {
 			setBoardViewState: {
 				params: { board: BoardRef; state: BoardViewState };
 				response: BoardViewState;
+			};
+			/** One named saved view edit, applied to `board-saved-views.json` under its lock. */
+			changeNamedBoardView: {
+				params: { board: BoardRef; change: NamedViewChange };
+				response: NamedViewChangeResult;
 			};
 			/** Persisted Active | All visibility of one board (`board-filters.json`). */
 			getBoardFilterState: {
@@ -1132,7 +1147,7 @@ export type AppRPCSchema = {
 			};
 			getUpdateRestartContext: {
 				params: void;
-				response: { headless: boolean; remoteActive: boolean; tasksInProgress: number };
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number };
 			};
 			saveLastRoute: {
 				params: { route: string };
@@ -1484,6 +1499,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; commentId: string; body: string };
 				response: Task;
 			};
+			setReviewCommentStill: {
+				params: { taskId: string; projectId: string; commentId: string; still: string };
+				response: Task;
+			};
 			deleteReviewComment: {
 				params: { taskId: string; projectId: string; commentId: string };
 				response: Task;
@@ -1815,6 +1834,11 @@ export type AppRPCSchema = {
 					viewport?: { width: number; height: number; dpr: number };
 					focused?: boolean;
 					animationFrameAgeMs?: number | null;
+					/** Since this page last saw keyboard/pointer input — remote users never touch the host's HID. */
+					inputIdleMs?: number;
+					/** On screen, so focus time is credited per window instead of to the last route reported. */
+					projectId?: string | null;
+					taskId?: string | null;
 				};
 				response: void;
 			};
@@ -1968,6 +1992,11 @@ export type AppRPCSchema = {
 			uploadFileBase64: {
 				params: { projectId: string; base64: string; filename?: string; mimeType?: string };
 				response: { path: string } | null;
+			};
+			/** Host paths of files dropped into the webview, in order; null where none was proven. Always null off macOS. */
+			resolveDroppedFilePath: {
+				params: { name: string; size: number; lastModified: number };
+				response: string | null;
 			};
 			uploadImageBase64: {
 				params: { projectId: string; base64: string; filename?: string; mimeType?: string };
@@ -2370,6 +2399,8 @@ export type AppRPCSchema = {
 				message: string;
 				/** Renderer translation key for `message`, which stays the English fallback. */
 				messageKey?: CliToastMessageKey;
+				/** Values for the `{placeholders}` of `messageKey`. */
+				messageParams?: Record<string, string | number>;
 				level: "info" | "success" | "error";
 				/** Optional in-app toast lifetime in milliseconds; omitted uses the default. */
 				durationMs?: number;
@@ -2377,6 +2408,8 @@ export type AppRPCSchema = {
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;
+				/** A click opens the task as its board card, whatever its status or runtime says yet. */
+				openAsCard?: true;
 			};
 			/**
 			 * One agent typed a message into ANOTHER task's agent (`dev3 message` run
