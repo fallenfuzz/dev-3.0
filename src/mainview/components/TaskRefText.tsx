@@ -85,7 +85,13 @@ export function TaskRefLink({ taskRef, contextProjectId, taskId, children, previ
  * An `owner/repo#N` mention as the same chip, opening on GitHub. Hover reads the
  * issue or PR through gh, lazily, as the board's GitHub account.
  */
-export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: { githubRef: GitHubRef; contextProjectId?: string; preview?: boolean }) {
+export function GitHubRefLink({ githubRef, label, contextProjectId, preview = true }: {
+	githubRef: GitHubRef;
+	/** The mention as the author wrote it (`o/r#0001`); defaults to the canonical token. */
+	label?: string;
+	contextProjectId?: string;
+	preview?: boolean;
+}) {
 	const t = useT();
 	const scope = useContext(TaskRefScopeContext);
 	const projectId = contextProjectId ?? scope.projectId;
@@ -98,11 +104,11 @@ export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: {
 			rel="noopener noreferrer"
 			onClick={(event: MouseEvent) => event.stopPropagation()}
 			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
-			aria-label={t("githubRef.open", { ref: token })}
+			aria-label={t("githubRef.open", { ref: label ?? token })}
 			data-github-ref={token}
 			data-task-ref-preview={preview ? undefined : "off"}
 		>
-			{token}
+			{label ?? token}
 		</a>
 	);
 	return preview ? <TaskRefHoverCard refUri={token} contextProjectId={projectId}>{link}</TaskRefHoverCard> : link;
@@ -186,7 +192,7 @@ const PATH_CHIP_CLASS = REF_CHIP_CLASS.replace("font-semibold", "font-medium");
 type TextPart =
 	| string
 	| { kind: "ref"; ref: TaskPrRef; key: number }
-	| { kind: "github"; ref: GitHubRef; key: number }
+	| { kind: "github"; ref: GitHubRef; raw: string; key: number }
 	| { kind: "path"; raw: string; path: string; line?: number; key: number; label?: string };
 
 /** Split plain text into strings, reference links, GitHub mentions, path tokens and path candidates. Pure, so it is unit-testable. */
@@ -213,7 +219,7 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 	}));
 	// A mention goes in before the path scan, or `owner/repo` would read as a relative path.
 	for (const match of findGitHubRefsInText(text)) {
-		tokens.push({ start: match.start, end: match.end, part: { kind: "github", ref: match.ref, key: match.start } });
+		tokens.push({ start: match.start, end: match.end, part: { kind: "github", ref: match.ref, raw: match.raw, key: match.start } });
 	}
 	if (paths) {
 		for (const match of findPathRefsInText(text)) {
@@ -256,7 +262,7 @@ export function TaskRefText({ text, contextProjectId, taskId, preview, pathLinks
 	if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
 	return parts.map((part, i) => {
 		if (typeof part === "string") return <Fragment key={`t${i}`}>{part}</Fragment>;
-		if (part.kind === "github") return <GitHubRefLink key={`g${part.key}`} githubRef={part.ref} contextProjectId={contextProjectId} preview={preview} />;
+		if (part.kind === "github") return <GitHubRefLink key={`g${part.key}`} githubRef={part.ref} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
 		if (part.kind === "ref") {
 			return <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />;
 		}

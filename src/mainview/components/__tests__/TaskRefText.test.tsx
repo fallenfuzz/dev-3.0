@@ -241,7 +241,7 @@ describe("GitHub mentions", () => {
 		expect(splitTaskText("<seq:3> fixes o/r#12, not #12")).toEqual([
 			{ kind: "ref", ref: { kind: "task", number: 3 }, key: 0 },
 			" fixes ",
-			{ kind: "github", ref: { owner: "o", repo: "r", number: 12 }, key: 14 },
+			{ kind: "github", ref: { owner: "o", repo: "r", number: 12 }, raw: "o/r#12", key: 14 },
 			", not #12",
 		]);
 	});
@@ -283,6 +283,16 @@ describe("GitHub mentions", () => {
 		expect(card.textContent).toContain("No signed-in GitHub account can see this");
 		expect(card.querySelector(".streamer-private")?.textContent).toBe("work, home");
 		expect(screen.getByTestId("github-ref-summary-open").getAttribute("href")).toBe("https://github.com/o/secret/issues/1");
+	});
+
+	it("names the one account asked, not every signed-in one, when only one was asked", async () => {
+		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["home"] });
+		wrap(<TaskRefText text="o/secret#2" />);
+		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/secret#2/ }).parentElement!);
+		const card = await screen.findByTestId("github-ref-summary");
+		expect(card.textContent).toContain("The GitHub account asked cannot see this");
+		expect(card.textContent).toContain("Account asked:");
+		expect(card.textContent).not.toContain("No signed-in GitHub account");
 	});
 
 	it("chips a mention in a task description, but not a relative link in a comment", () => {
