@@ -96,6 +96,7 @@ const common = {
 	"agentLaunch.resuming": "Resuming…",
 	"agentLaunch.initialPrompt": "Initial instructions",
 	"agentLaunch.spawnHandoff": "The new agent will also receive this task's latest conversation.",
+	"agentLaunch.spawnWindow": "Opens in a separate tab: {name}",
 	"agentLaunch.title": "Agent wants to start this task",
 	"agentLaunch.titleScratch": "Agent wants a scratch task",
 	"agentLaunch.requestedBy": "Asked by task #{seq} — {title}",
@@ -115,6 +116,11 @@ const common = {
 	"agentLaunch.waking": "Waking…",
 	"agentLaunch.autoHibernateIn": "Hibernates on its own in {time}",
 	"agentLaunch.autoWakeIn": "Wakes on its own in {time}",
+	"agentLaunch.titleCloseAgent": "Agent wants to close an extra agent",
+	"agentLaunch.closeAgentNote": "{agent} (pane {pane}) ends its session once its current turn is over. The task and its main agent keep running, and the conversation stays saved on disk.",
+	"agentLaunch.closeAgent": "Close agent",
+	"agentLaunch.closingAgent": "Closing…",
+	"agentLaunch.autoCloseAgentIn": "Closes on its own in {time}",
 	"agentLaunch.autoApproveHeld": "Waiting for your answer",
 
 	// Vimium-style hint navigation
@@ -185,6 +191,7 @@ const common = {
 	"toast.agent.openSender": "Open sender task {task}",
 	"toast.agent.openRecipient": "Open recipient task {task}",
 	"toast.agent.taskGone": "Task #{seq} no longer exists",
+	"toast.agent.taskGoneUnnumbered": "This task no longer exists",
 	"toast.dismiss": "Dismiss",
 	"toast.clearAll": "Clear all",
 	"toast.agent.earlier_one": "+{count} earlier",

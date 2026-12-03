@@ -96,6 +96,7 @@ const common = {
 	"agentLaunch.resuming": "Возобновляю…",
 	"agentLaunch.initialPrompt": "Начальные инструкции",
 	"agentLaunch.spawnHandoff": "Новый агент также получит последний разговор этой задачи.",
+	"agentLaunch.spawnWindow": "Откроется в отдельной вкладке: {name}",
 	"agentLaunch.title": "Агент хочет запустить эту задачу",
 	"agentLaunch.titleScratch": "Агент просит scratch-задачу",
 	"agentLaunch.requestedBy": "Просит задача #{seq} — {title}",
@@ -117,6 +118,11 @@ const common = {
 	"agentLaunch.waking": "Бужу…",
 	"agentLaunch.autoHibernateIn": "Заморозится само через {time}",
 	"agentLaunch.autoWakeIn": "Проснётся само через {time}",
+	"agentLaunch.titleCloseAgent": "Агент хочет закрыть дополнительного агента",
+	"agentLaunch.closeAgentNote": "{agent} (панель {pane}) завершит сессию, когда закончит текущий ход. Задача и её главный агент продолжают работать, а разговор остаётся сохранённым на диске.",
+	"agentLaunch.closeAgent": "Закрыть агента",
+	"agentLaunch.closingAgent": "Закрываю…",
+	"agentLaunch.autoCloseAgentIn": "Закроется само через {time}",
 	"agentLaunch.autoApproveHeld": "Ждёт вашего ответа",
 
 	// Навигация в стиле Vimium
@@ -187,6 +193,7 @@ const common = {
 	"toast.agent.openSender": "Открыть задачу-отправителя {task}",
 	"toast.agent.openRecipient": "Открыть задачу-получателя {task}",
 	"toast.agent.taskGone": "Задачи #{seq} больше нет",
+	"toast.agent.taskGoneUnnumbered": "Этой задачи больше нет",
 	"toast.dismiss": "Закрыть",
 	"toast.clearAll": "Убрать все",
 	"toast.agent.earlier_one": "+{count} ранее",

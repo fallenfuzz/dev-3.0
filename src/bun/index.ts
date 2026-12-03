@@ -12,7 +12,7 @@ import Electrobun, {
 	Utils,
 } from "electrobun/bun";
 import { startDisplayWatch } from "./display-watch";
-import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, handlePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
+import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
 import { applyFreezeDiagnosticsSetting, configureFreezeDiagnostics, recordFreezeDiagnostic, stopFreezeDiagnostics } from "./freeze-diagnostics";
 import { resolve } from "node:path";
 import { startRendererWatchdog } from "./renderer-watchdog";
@@ -80,6 +80,7 @@ import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
+import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
 const log = createLogger("main");
 
@@ -405,7 +406,7 @@ log.info("CLI socket server ready", { path: cliSocketPath });
 }
 
 // Side-effect: starts the PTY WebSocket server (dynamic import so PATH is patched first)
-const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe } = await import("./pty-server");
+const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
 const { setNativeDevServerProbe, setNativePaneRecordsReader, startPortScanPoller, stopPortScanPoller } = await import("./port-scanner");
 const { startResourceMonitor, stopResourceMonitor } = await import("./resource-monitor");
 const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-limit-monitor");
@@ -723,6 +724,8 @@ setTimeout(() => {
 		.catch((err) => log.warn("Model proxy autostart could not be scheduled", { error: String(err) }));
 }, 1500);
 
+scheduleStartupHostImagePrune();
+
 // Report processes earlier versions leaked out of finished task worktrees. Detect
 // only, never kill: ending a user's process needs a click (PRODUCT_UX_BIBLE §12.6).
 // Detached so a slow lsof cannot delay the window, and delayed so it does not
@@ -827,10 +830,13 @@ setOnOsc52Copy((payload) => {
 
 // Wire pane-exited notifications — remove dead pane entries from sessionState
 setOnPaneExited((taskId, paneId) => {
-	handlePaneExited(taskId, paneId).catch((err) => {
-		log.error("handlePaneExited unhandled error", { error: String(err) });
+	routePaneExited(taskId, paneId).catch((err) => {
+		log.error("routePaneExited unhandled error", { error: String(err) });
 	});
 });
+
+// Task sessions outlive the app: re-point those whose pane-exited hook is missing or on a dead port.
+void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 function runGlobalQuitCleanup(): void {
 	log.info("App is quitting, running global cleanup");

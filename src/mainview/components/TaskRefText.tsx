@@ -70,6 +70,7 @@ export function TaskRefLink({ taskRef, contextProjectId, taskId, children, previ
 			className={`${REF_CHIP_CLASS} ${taskRef.kind === "pr" ? "task-ref-pr" : ""}`}
 			aria-label={t(taskRef.kind === "task" ? "taskRef.openTask" : "taskRef.openPr", { ref: token })}
 			data-task-ref={uri}
+			data-task-ref-preview={preview ? undefined : "off"}
 		>
 			{children ?? uri}
 		</button>
@@ -99,6 +100,7 @@ export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: {
 			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
 			aria-label={t("githubRef.open", { ref: token })}
 			data-github-ref={token}
+			data-task-ref-preview={preview ? undefined : "off"}
 		>
 			{token}
 		</a>

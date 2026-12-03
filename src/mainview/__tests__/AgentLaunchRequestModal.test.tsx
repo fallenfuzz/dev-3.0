@@ -116,6 +116,18 @@ describe("AgentLaunchRequestModal", () => {
 		expect(onRespond).toHaveBeenCalledWith(true, { variants: [{ agentId: "builtin-claude", configId: "claude-plan", accountId: null }] });
 	});
 
+	it("names the separate tab an extra agent will open in", async () => {
+		const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+		renderModal(makeRequest({ spawn: { choice, prompt: "Review this task", handoff: false, window: "Agents" } }));
+		expect(await screen.findByText("Opens in a separate tab: Agents")).toBeInTheDocument();
+	});
+
+	it("shows no tab line for a plain split", async () => {
+		renderModal(makeRequest({ spawn: { choice: { agentId: "builtin-claude", configId: "claude-plan", accountId: null }, prompt: "Review this task", handoff: false } }));
+		await screen.findByRole("heading", { name: "Agent wants to add an agent to this task" });
+		expect(screen.queryByText(/Opens in a separate tab/)).not.toBeInTheDocument();
+	});
+
 	it("shows a resume request as the saved panes, with no agent choice, and answers without one", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal(makeRequest({
@@ -298,6 +310,27 @@ describe("AgentLaunchRequestModal", () => {
 		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task with a plain shell" })).toBeInTheDocument();
 		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("no agent");
 		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent("Wake with a plain shell");
+	});
+
+	it("shows a close-extra-agent request that names the agent and keeps the conversation", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal(makeRequest({
+			canAddVariants: false,
+			autoApproveAt: Date.now() + 5 * 60_000,
+			sessionAction: { kind: "close-agent", paneId: "%7", agentLabel: "Codex / High" },
+		}));
+		expect(await screen.findByRole("heading", { name: "Agent wants to close an extra agent" })).toBeInTheDocument();
+		const body = screen.getByTestId("agent-launch-session-action");
+		expect(body).toHaveTextContent("Codex / High (pane %7)");
+		expect(body).toHaveTextContent("The task and its main agent keep running");
+		expect(body).toHaveTextContent("stays saved on disk");
+		expect(screen.getByTestId("agent-launch-countdown")).toHaveTextContent(/Closes on its own in (5:00|4:59)/);
+		expect(screen.queryByTestId("agent-config-picker")).not.toBeInTheDocument();
+		const accept = screen.getByTestId("agent-launch-accept");
+		expect(accept).toHaveTextContent("Close agent");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, undefined);
 	});
 
 	it("names the asking task and the task to be launched", async () => {

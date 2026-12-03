@@ -96,6 +96,7 @@ const common = {
 	"agentLaunch.resuming": "Reanudando…",
 	"agentLaunch.initialPrompt": "Instrucciones iniciales",
 	"agentLaunch.spawnHandoff": "El nuevo agente también recibirá la última conversación de esta tarea.",
+	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
 	"agentLaunch.titleScratch": "El agente pide una tarea scratch",
 	"agentLaunch.requestedBy": "Solicitado por la tarea #{seq} — {title}",
@@ -115,6 +116,11 @@ const common = {
 	"agentLaunch.waking": "Despertando…",
 	"agentLaunch.autoHibernateIn": "Se hiberna sola en {time}",
 	"agentLaunch.autoWakeIn": "Se despierta sola en {time}",
+	"agentLaunch.titleCloseAgent": "Un agente quiere cerrar un agente adicional",
+	"agentLaunch.closeAgentNote": "{agent} (panel {pane}) termina su sesión cuando acabe su turno actual. La tarea y su agente principal siguen en marcha, y la conversación queda guardada en disco.",
+	"agentLaunch.closeAgent": "Cerrar agente",
+	"agentLaunch.closingAgent": "Cerrando…",
+	"agentLaunch.autoCloseAgentIn": "Se cierra solo en {time}",
 	"agentLaunch.autoApproveHeld": "Esperando tu respuesta",
 
 	// Navegación estilo Vimium
@@ -185,6 +191,7 @@ const common = {
 	"toast.agent.openSender": "Abrir la tarea remitente {task}",
 	"toast.agent.openRecipient": "Abrir la tarea destinataria {task}",
 	"toast.agent.taskGone": "La tarea #{seq} ya no existe",
+	"toast.agent.taskGoneUnnumbered": "Esta tarea ya no existe",
 	"toast.dismiss": "Descartar",
 	"toast.clearAll": "Descartar todo",
 	"toast.agent.earlier_one": "+{count} anterior",
