@@ -118,6 +118,31 @@ describe("CompletionOfferDialogHost", () => {
 		);
 	});
 
+	it("promises no deletion when no task is named as the asker and nothing would be deleted", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost();
+		await act(async () => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", noTaskView: true, nothingToDestroy: true }); });
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm()).toMatchObject({ title: "Agent requests completion", cancelLabel: "Keep the task" });
+		expect(lastConfirm().message).toBe(
+			"The AI agent working on this task reports it is fully done and asks to mark the task as completed. This task is not running.\n\n"
+			+ "Approving only moves the card. This task has no worktree or terminal session, so nothing is deleted.",
+		);
+	});
+
+	it("names an asking variant as #seq-variant", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost();
+		await act(async () => {
+			void offerCompletion({
+				taskId: "t1", projectId: "p1", kind: "agent",
+				requester: { seq: 7, variantIndex: 2, title: "Attempt two", projectName: "dev-3.0", sameBoard: true }, dialogInfo: { title: "Target", seqLabel: "12", projectName: "dev-3.0" },
+			});
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm().title).toBe("Task #7-2 asks to complete task #12 on dev-3.0");
+	});
+
 	it("names both boards when the asking task is on another board", async () => {
 		vi.mocked(confirm).mockResolvedValue(false);
 		renderHost();

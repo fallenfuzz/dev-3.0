@@ -286,15 +286,34 @@ describe("task.requestCompletion", () => {
 
 		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", sourceTaskId: coordinator.id }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
-		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: { seq: number }; notRunning?: boolean; nothingToDestroy?: boolean };
+		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: { seq: number }; noTaskView?: boolean; nothingToDestroy?: boolean };
 		expect(payload).not.toHaveProperty("reason");
 		expect(payload.requester).toMatchObject({ seq: 7, title: "Coordinate the board", projectName: "Test Project", sameBoard: true });
-		expect(payload.notRunning).toBe(true);
+		// Completion says "not running" through noTaskView alone.
+		expect(payload.noTaskView).toBe(true);
+		expect(payload).not.toHaveProperty("notRunning");
 		expect(payload.nothingToDestroy).toBe(true);
 		const replay = listPendingAgentRequests("complete")[0].dialog;
 		expect(replay.requester).toMatchObject({ seq: 7, projectName: "Test Project", sameBoard: true });
 		expect(replay.nothingToDestroy).toBe(true);
 
+		resolveAgentRequest(payload.requestId, { approved: false });
+		await respPromise;
+	});
+
+	it("names an asking variant by its seq and variant index", async () => {
+		const task = makeTask();
+		const variant = makeTask({ id: "vrnt-0000-1111-2222-3333-444444444444", seq: 7, variantIndex: 2, title: "Attempt two" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([task, variant]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+
+		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", sourceTaskId: variant.id }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: Record<string, unknown> };
+		expect(payload.requester).toMatchObject({ seq: 7, variantIndex: 2 });
 		resolveAgentRequest(payload.requestId, { approved: false });
 		await respPromise;
 	});

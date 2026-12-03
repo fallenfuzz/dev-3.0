@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type CompletionOfferStyle } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
+import { requesterSeqLabel } from "./utils/approvalRequester";
 
 /**
  * Completion offers the user has not answered yet: "the branch merged" and "the
@@ -142,21 +143,21 @@ export function getCompletionOfferStyle(): CompletionOfferStyle {
 	return style;
 }
 
-/**
- * Whether the offer asks in the app-level dialog rather than on its task. An offer
- * for a task with no terminal view always does: the bar would have nowhere to show.
- */
 /** The strip, bell and screen-reader title for an offer: names the asking task when another one asked. */
 export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
 	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
 	if (!offer.requester) return t("completionStrip.agentTitle");
-	const seq = String(offer.requester.seq);
+	const seq = requesterSeqLabel(offer.requester);
 	// The strip sits on the target task, so only another board needs naming there.
 	return offer.requester.projectName && !offer.requester.sameBoard
 		? t("completionStrip.agentTitleFromBoard", { seq, board: offer.requester.projectName })
 		: t("completionStrip.agentTitleFromTask", { seq });
 }
 
+/**
+ * Whether the offer asks in the app-level dialog rather than on its task. An offer
+ * for a task with no terminal view always does: the bar would have nowhere to show.
+ */
 export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "noTaskView">, current: CompletionOfferStyle = style): boolean {
 	if (offer.noTaskView) return true;
 	return current === "dialog" && !offer.staysOnTask;
