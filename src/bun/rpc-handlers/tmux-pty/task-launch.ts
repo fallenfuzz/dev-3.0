@@ -33,6 +33,7 @@ import { AGENT_EXITED_METHOD, AGENT_SESSION_STARTED_METHOD, noteAgentLaunched } 
 import { hookCliSupports } from "../../hook-cli-capability";
 import { claudeSessionStartHookInstalled } from "../../../shared/agent-hooks";
 import { openAuxPane } from "../../task-aux-panes";
+import { applyReviewScope, needsReviewScope, resolveTaskReviewScope } from "../../task-review-scope";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildAgentRetryWrapper, buildCmdScript, buildModelVersionGateWrapper, buildSetupStartupWrapper, buildScriptRunnerCommand, buildTaskLifecycleEnv, withResolvedCodexBinary, agentExitReportArgv, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { launchDialect } from "../../../shared/platform-launch";
 import { devViewerPaneIds, setTmuxSessionPortEnv } from "./dev-servers";
@@ -914,7 +915,11 @@ export async function launchColumnAgent(
 	const compareRef = project.kind === "virtual" && task.attachedRepo
 		? await git.resolveReadOnlyCompareRef(task.attachedRepo, baseBranch)
 		: await git.resolveCompareRef(project.path, baseBranch);
-	const prompt = rawPrompt.replace(/\{baseBranch\}/g, compareRef);
+	// `{reviewScope}` must not become the folder diff when other tasks share it.
+	const scoped = needsReviewScope(rawPrompt)
+		? applyReviewScope(rawPrompt, await resolveTaskReviewScope(project, task, compareRef))
+		: rawPrompt;
+	const prompt = scoped.replace(/\{baseBranch\}/g, compareRef);
 
 	log.info("launchColumnAgent START", {
 		taskId: task.id.slice(0, 8),

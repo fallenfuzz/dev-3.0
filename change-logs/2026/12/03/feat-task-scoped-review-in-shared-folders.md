@@ -1,0 +1,3 @@
+Short: AI review sees only its own task's changes in a shared folder
+
+A column agent prompt can name `{reviewScope}`. In a task with its own worktree it becomes the branch diff (`git diff <base>...HEAD` plus uncommitted work). In a project with the git workflow off, where tasks share one folder, it lists only what this task's own agent sessions changed: the commits they made, the files they edited that still differ, new files, and files they edited outside the folder. When dev3 finds nothing it can attribute to the task, the agent is told there is no review scope and must not review the folder's diff. The built-in AI Review prompt uses `{reviewScope}`, and a shared-folder prompt that names only `{baseBranch}` gets the scope appended.
