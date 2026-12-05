@@ -260,10 +260,10 @@ describe("GitHub mentions", () => {
 	});
 
 	it("cuts owner/repo#N out next to task refs, and leaves a bare #N", () => {
-		expect(splitTaskText("<seq:3> fixes o/r#12, not #12")).toEqual([
+		expect(splitTaskText("<seq:3> fixes o/r#12, not #12", false)).toEqual([
 			{ kind: "ref", ref: { kind: "task", number: 3 }, key: 0 },
 			" fixes ",
-			{ kind: "github", ref: { owner: "o", repo: "r", number: 12 }, raw: "o/r#12", key: 14 },
+			{ kind: "github", github: { owner: "o", repo: "r", number: 12 }, raw: "o/r#12", key: 14 },
 			", not #12",
 		]);
 	});

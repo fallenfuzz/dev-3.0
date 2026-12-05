@@ -1,7 +1,7 @@
 import { findRefsInText, refUri } from "../../../shared/task-refs";
+import { findGitHubRefsInText } from "../../../shared/github-refs";
 import { findPathCandidates } from "../../../shared/path-candidates";
 import { codeSpans, findPathRefsInText, linesOutsideFences, parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
-import { findGitHubRefsInText } from "../../../shared/github-refs";
 
 /**
  * Remark plugins for agent-written plain text rendered as Markdown (task
@@ -137,10 +137,10 @@ export function remarkHtmlAsText() {
 	return walk;
 }
 
-/** `my\_file.py`, `src/my\_file.py`, `snake\_case\_name.py`: a `\_` is an author's escape, not a Windows separator (`build\_a\_b` is one). */
+/** `my\_file.py`, `src/my\_file.py`, `snake\_case\_name.py:12`: a `\_` is an author's escape, not a Windows separator (`build\_a\_b` is one). */
 function isMarkdownEscapedPath(raw: string): boolean {
 	if (!raw.includes("\\_") || /^[A-Za-z]:|^\\\\|\\(?!_)/.test(raw)) return false;
-	return raw.includes("/") || raw.split("\\_").length === 2 || /\.[A-Za-z0-9]{1,8}$/.test(raw);
+	return raw.includes("/") || raw.split("\\_").length === 2 || /\.[A-Za-z0-9]{1,8}(?::\d+){0,2}$/.test(raw);
 }
 
 /**

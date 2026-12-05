@@ -189,13 +189,13 @@ export function PathLink({ path, line, contextProjectId, taskId, children, label
 
 const PATH_CHIP_CLASS = REF_CHIP_CLASS.replace("font-semibold", "font-medium");
 
-type TextPart =
+export type TextPart =
 	| string
 	| { kind: "ref"; ref: TaskPrRef; key: number }
-	| { kind: "github"; ref: GitHubRef; raw: string; key: number }
+	| { kind: "github"; github: GitHubRef; raw: string; key: number }
 	| { kind: "path"; raw: string; path: string; line?: number; key: number; label?: string };
 
-/** Split plain text into strings, reference links, GitHub mentions, path tokens and path candidates. Pure, so it is unit-testable. */
+/** Split plain text into strings, task / PR references, GitHub mentions, path tokens and path candidates. Pure, so it is unit-testable. */
 export function splitTaskText(text: string, paths = true): TextPart[] {
 	const parts: TextPart[] = [];
 	const pushText = (chunk: string, offset: number) => {
@@ -212,15 +212,10 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 		}
 		if (cursor < chunk.length) parts.push(chunk.slice(cursor));
 	};
-	const tokens: Array<{ start: number; end: number; part: TextPart }> = findRefsInText(text).map((match) => ({
-		start: match.start,
-		end: match.end,
-		part: { kind: "ref", ref: match.ref, key: match.start },
-	}));
-	// A mention goes in before the path scan, or `owner/repo` would read as a relative path.
-	for (const match of findGitHubRefsInText(text)) {
-		tokens.push({ start: match.start, end: match.end, part: { kind: "github", ref: match.ref, raw: match.raw, key: match.start } });
-	}
+	const tokens: Array<{ start: number; end: number; part: TextPart }> = [
+		...findRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { kind: "ref" as const, ref: m.ref, key: m.start } })),
+		...findGitHubRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { kind: "github" as const, github: m.ref, raw: m.raw, key: m.start } })),
+	];
 	if (paths) {
 		for (const match of findPathRefsInText(text)) {
 			const { line, ...file } = match.ref;
@@ -253,18 +248,20 @@ interface TaskRefTextProps {
 }
 
 /**
- * Agent-written plain text with every `<seq:N>` / `<pr:N>`, `owner/repo#N` and existing file
- * path turned into a link. Renders inline fragments only, so it drops into any
- * existing `whitespace-pre-wrap` container without changing its layout.
+ * Agent-written plain text with every `<seq:N>` / `<pr:N>`, every `owner/repo#N` and
+ * every existing file path turned into a link. Renders inline fragments only, so it
+ * drops into any existing `whitespace-pre-wrap` container without changing its layout.
  */
 export function TaskRefText({ text, contextProjectId, taskId, preview, pathLinks = true }: TaskRefTextProps): ReactNode {
 	const parts = useMemo(() => splitTaskText(text, pathLinks), [text, pathLinks]);
 	if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
 	return parts.map((part, i) => {
 		if (typeof part === "string") return <Fragment key={`t${i}`}>{part}</Fragment>;
-		if (part.kind === "github") return <GitHubRefLink key={`g${part.key}`} githubRef={part.ref} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
 		if (part.kind === "ref") {
 			return <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />;
+		}
+		if (part.kind === "github") {
+			return <GitHubRefLink key={`g${part.key}`} githubRef={part.github} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
 		}
 		const label = part.label ?? pathLinkLabel(part.raw);
 		return (

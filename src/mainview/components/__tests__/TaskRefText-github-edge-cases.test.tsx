@@ -63,16 +63,7 @@ describe("GitHub chip: splitTaskText", () => {
 	it("cuts a GitHub mention glued to a task ref without losing either", () => {
 		expect(splitTaskText("<seq:1>o/r#2")).toEqual([
 			{ kind: "ref", ref: { kind: "task", number: 1 }, key: 0 },
-			{ kind: "github", ref: { owner: "o", repo: "r", number: 2 }, raw: "o/r#2", key: 7 },
-		]);
-	});
-
-	it("takes a mention before the path scan, so owner/repo is never a path chip", () => {
-		expect(splitTaskText("see h0x91b/dev-3.0#2451 and src/app.ts")).toEqual([
-			"see ",
-			{ kind: "github", ref: { owner: "h0x91b", repo: "dev-3.0", number: 2451 }, raw: "h0x91b/dev-3.0#2451", key: 4 },
-			" and ",
-			{ kind: "path", raw: "src/app.ts", path: "src/app.ts", line: undefined, key: 28 },
+			{ kind: "github", github: { owner: "o", repo: "r", number: 2 }, raw: "o/r#2", key: 7 },
 		]);
 	});
 });

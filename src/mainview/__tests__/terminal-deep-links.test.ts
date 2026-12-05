@@ -43,17 +43,6 @@ describe("createDeepLinkProvider", () => {
 		]);
 	});
 
-	it("linkifies a cross-project path token, bracketed or bare", () => {
-		const provider = createDeepLinkProvider({
-			term: makeTerm([{ spec: "see <path:a1c9fe4e/todo/x.md> and path:a1c9fe4e/src/a.ts:3.", cols: 80 }]),
-			onActivate: vi.fn(),
-		});
-		expect(linksOn(provider, 0)!.map((l) => [l.text, l.range.start.x, l.range.end.x])).toEqual([
-			["<path:a1c9fe4e/todo/x.md>", 4, 28],
-			["path:a1c9fe4e/src/a.ts:3", 34, 57],
-		]);
-	});
-
 	it("linkifies an owner/repo#N mention, also when it wraps", () => {
 		const onActivate = vi.fn();
 		const provider = createDeepLinkProvider({
@@ -67,6 +56,17 @@ describe("createDeepLinkProvider", () => {
 		]);
 		links[0].activate({ metaKey: true } as MouseEvent);
 		expect(onActivate).toHaveBeenCalledWith("h0x91b/dev-3.0#2451", expect.anything());
+	});
+
+	it("linkifies a cross-project path token, bracketed or bare", () => {
+		const provider = createDeepLinkProvider({
+			term: makeTerm([{ spec: "see <path:a1c9fe4e/todo/x.md> and path:a1c9fe4e/src/a.ts:3.", cols: 80 }]),
+			onActivate: vi.fn(),
+		});
+		expect(linksOn(provider, 0)!.map((l) => [l.text, l.range.start.x, l.range.end.x])).toEqual([
+			["<path:a1c9fe4e/todo/x.md>", 4, 28],
+			["path:a1c9fe4e/src/a.ts:3", 34, 57],
+		]);
 	});
 
 	it("leaves the legacy #N form alone", () => {

@@ -134,7 +134,7 @@ describe("overview set", () => {
 			FAKE_TASK.id,
 		]);
 		// The writer is the task the CLI runs in, not the one it writes to.
-		expect(mockSend.mock.calls[0]![2]!.sourceTaskId).toBe(CTX.taskId);
+		expect((mockSend.mock.calls[0]![2] as Record<string, unknown>).sourceTaskId).toBe(CTX.taskId);
 	});
 
 	it("exits on server error", async () => {

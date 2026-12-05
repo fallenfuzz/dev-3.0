@@ -4,9 +4,9 @@ import { toast } from "./toast";
 import { fileUriToLocalPath, safeDeepLinkUri, safeFileUri } from "./terminal-osc8-links";
 import { parseDeepLink } from "../shared/deep-link";
 import { parseRefUri } from "../shared/task-refs";
+import { gitHubRefUrl, parseGitHubRef } from "../shared/github-refs";
 import { parsePathRefUri, pathRefUri } from "../shared/path-refs";
 import { resolveTextPath } from "./text-path-links";
-import { gitHubRefUrl, parseGitHubRef } from "../shared/github-refs";
 import { activateTaskPrRef } from "./task-ref-open";
 import type { ResolvedTerminalPath, TerminalPathOpenMode } from "../shared/types";
 

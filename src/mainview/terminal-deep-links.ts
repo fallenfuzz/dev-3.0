@@ -1,14 +1,14 @@
 import type { ILink, ILinkProvider } from "ghostty-web";
 import { findDeepLinksInText } from "../shared/deep-link";
 import { findRefsInText } from "../shared/task-refs";
-import { findPathRefsInText } from "../shared/path-refs";
 import { findGitHubRefsInText } from "../shared/github-refs";
+import { findPathRefsInText } from "../shared/path-refs";
 import { covers, createRowScan, getLogicalLines, mapRangeToBuffer, type BufferRange, type RowScan, type ScanTerminal } from "./terminal-file-links";
 
 /**
  * Turns a bare `dev3://…` link, a `<seq:N>` / `<pr:N>` / `<path:…>` reference and an
- * `owner/repo#N` mention in terminal output into a Cmd/Ctrl+Click link. The caller
- * tells them apart (`parseRefUri`, `parsePathRefUri`, `parseGitHubRef`).
+ * `owner/repo#N` mention in terminal output into a Cmd/Ctrl+Click link. The
+ * caller tells them apart (`parseRefUri`, `parsePathRefUri`, `parseGitHubRef`).
  *
  * ghostty-web's built-in URL provider only knows http(s), mailto, ftp, ssh,
  * git, tel, magnet, gemini, gopher and news — a custom scheme is invisible to
