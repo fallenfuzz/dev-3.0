@@ -1175,11 +1175,6 @@ export type AppRPCSchema = {
 				params: void;
 				response: RuntimeVersions;
 			};
-			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
-			getRuntimeVersions: {
-				params: void;
-				response: RuntimeVersions;
-			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
 				params: void;
