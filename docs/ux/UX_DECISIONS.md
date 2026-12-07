@@ -775,3 +775,5 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-11-24 - A file path in task text, or a `path:<proj>/<path>` token, is a chip only if the file exists; click opens the preview at its line; list rows stay plain (bible §10). Why: decisions/2026/11/24/file-path-links-in-task-text.md.
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
+
+2026-12-07 - Repo has an End session action in its toolbar (danger confirm only if a pane runs more than a shell). The header Repo button shows an accent dot while a hidden Repo shell still runs. When every shell exits, the screen returns to the board. Why: decisions/2026/12/07/repo-terminal-end-session.md.
