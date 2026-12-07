@@ -776,4 +776,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
 
-2026-12-07 - Repo End session; Repo dot while a shell runs. Why: decisions/2026/12/07/repo-terminal-end-session.md.
+2026-12-07 - Repo End session; dot while a shell runs. Why: decisions/2026/12/07/repo-end-session.md.
