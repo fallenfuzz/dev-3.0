@@ -1,6 +1,7 @@
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-model";
@@ -77,7 +78,8 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatus"
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
-	| "kanban.cleanupCouldNotStartDeleted";
+	| "kanban.cleanupCouldNotStartDeleted"
+	| "kanban.openCodeSetupWatchExpired";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -1173,6 +1175,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: RuntimeVersions;
 			};
+			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
+			getRuntimeVersions: {
+				params: void;
+				response: RuntimeVersions;
+			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
 				params: void;
@@ -1858,6 +1865,8 @@ export type AppRPCSchema = {
 					animationFrameAgeMs?: number | null;
 					/** Since this page last saw keyboard/pointer input — remote users never touch the host's HID. */
 					inputIdleMs?: number;
+					/** Since input inside an artifact iframe, which the artifact's script could forge. */
+					artifactInputIdleMs?: number;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
@@ -1870,6 +1879,11 @@ export type AppRPCSchema = {
 			 */
 			rendererHeartbeatStop: {
 				params: { clientId: string };
+				response: void;
+			};
+			/** A desktop page's memory counters for the host's local page-memory log. */
+			reportPageMemoryCounters: {
+				params: { clientId: string; counters: PageMemoryCounters };
 				response: void;
 			};
 			/**
