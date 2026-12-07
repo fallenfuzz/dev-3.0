@@ -14,6 +14,8 @@ import { subscribeTerminalPaste, terminalPasteTarget } from "../terminal-paste-r
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { toastClearanceRef } from "../toast-clearance";
+import { confirm } from "../confirm";
+import { toast } from "../toast";
 
 interface ProjectTerminalProps {
 	projectId: string;
@@ -87,21 +89,67 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 		return () => { cancelled = true; };
 	}, [projectId]);
 
+	// Leaving is one-shot: End session's own kill also fires projectPtyDied.
+	const onBackRef = useRef(onBack);
+	onBackRef.current = onBack;
+	const leftRef = useRef(false);
+	const endingRef = useRef(false);
+	function leave() {
+		if (leftRef.current) return;
+		leftRef.current = true;
+		onBackRef.current();
+	}
+
 	useEffect(() => {
+		leftRef.current = false;
 		function onProjectPtyDied(e: Event) {
 			const detail = (e as CustomEvent).detail;
-			if (detail?.projectId === projectId) {
-				setError(true);
-			}
+			// The attached client exited (shells gone or session killed): reopening Repo starts fresh.
+			if (detail?.projectId === projectId && !endingRef.current) leave();
 		}
 		window.addEventListener("rpc:projectPtyDied", onProjectPtyDied);
-		return () => window.removeEventListener("rpc:projectPtyDied", onProjectPtyDied);
+		return () => {
+			leftRef.current = true;
+			window.removeEventListener("rpc:projectPtyDied", onProjectPtyDied);
+		};
 	}, [projectId]);
 
 	/** A restarted app has forgotten the session; ask for it again so the open view reconnects. */
 	async function reregisterSession(): Promise<boolean> {
 		await api.request.getProjectPtyUrl({ projectId });
 		return true;
+	}
+
+	const [ending, setEnding] = useState(false);
+
+	/** Back to Board keeps the shell alive; this ends it, asking first if a pane runs more than a shell. */
+	async function handleEndSession() {
+		setEnding(true);
+		try {
+			const state = await api.request.getProjectTerminalState({ projectId });
+			if (state.running && state.busyCommands?.length !== 0) {
+				const message = state.busyCommands
+					? t("projectTerminal.endConfirmMessage", { commands: state.busyCommands.join(", ") })
+					: t("projectTerminal.endConfirmUnknown");
+				const confirmed = await confirm({
+					title: t("projectTerminal.endConfirmTitle"),
+					message,
+					confirmLabel: t("projectTerminal.endSession"),
+					danger: true,
+					focusCancel: true,
+				});
+				if (!confirmed) return;
+			}
+			endingRef.current = true;
+			await api.request.destroyProjectTerminal({ projectId });
+			leave();
+		} catch (err) {
+			console.warn("[ProjectTerminal] End session failed", { projectId: projectId.slice(0, 8), err });
+			toast.error(t("projectTerminal.endFailed", { error: err instanceof Error ? err.message : String(err) }), { source: "terminal" });
+		} finally {
+			endingRef.current = false;
+			setEnding(false);
+		}
 	}
 
 	async function handleRestart() {
@@ -159,6 +207,15 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 					<kbd className="text-dense text-fg-muted/60 font-mono px-1.5 py-0.5 rounded bg-elevated border border-edge">
 						{t("projectTerminal.shortcutHint")}
 					</kbd>
+					<button
+						type="button"
+						onClick={handleEndSession}
+						disabled={ending || !ptyUrl}
+						title={t("projectTerminal.endSessionTooltip")}
+						className="header-anim px-2 py-0.5 rounded text-xs text-fg-3 hover:text-danger hover:bg-elevated transition-colors disabled:opacity-50"
+					>
+						{t("projectTerminal.endSession")}
+					</button>
 					<HelpSpot topicId="terminal.quick-shell" />
 				</div>
 			</div>
