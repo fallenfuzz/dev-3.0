@@ -276,9 +276,10 @@ const terminal = {
 	"projectTerminal.open": "Repo",
 	"projectTerminal.close": "Cerrar repo",
 	"projectTerminal.tooltip": "Repo: terminal y archivos de la raíz del proyecto",
-	"projectTerminal.sessionEnded": "Sesión de terminal finalizada",
-	"projectTerminal.sessionEndedDesc": "El proceso del terminal ha terminado. Haz clic en reiniciar para abrir una nueva sesión.",
-	"projectTerminal.restart": "Reiniciar",
+	"projectTerminal.openFailed": "No se pudo abrir el terminal de Repo",
+	"projectTerminal.exitedAtStart": "El shell terminó justo después de iniciarse. Revisa tu shell y sus archivos de inicio.",
+	"projectTerminal.tryAgain": "Reintentar",
+	"projectTerminal.shellExited": "El shell de Repo terminó",
 	"projectTerminal.label": "Repo",
 	"projectTerminal.backToBoard": "Volver al tablero",
 	"projectTerminal.shortcutHint": "⌘`",
@@ -289,7 +290,7 @@ const terminal = {
 	"projectTerminal.endConfirmMessage": "Sigue en marcha: {commands}. Finalizar la sesión detiene todo lo que contiene.",
 	"projectTerminal.endConfirmUnknown": "dev3 no pudo comprobar qué se ejecuta en este terminal. Finalizar la sesión detiene todo lo que contiene.",
 	"projectTerminal.endFailed": "No se pudo finalizar la sesión de Repo: {error}",
-	"projectTerminal.running": "Repo: un shell sigue en marcha",
+	"projectTerminal.running": "Un shell sigue en marcha",
 
 	// Quick Shell (consola Operations integrada en $HOME)
 	"quickShell.open": "Shell rápido",

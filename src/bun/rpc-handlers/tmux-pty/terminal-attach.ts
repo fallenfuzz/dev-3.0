@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { assertTaskWorkspacePresent, worktreeAccessState } from "../../task-workspace-guard";
-import type { PortInfo, ProjectTerminalState, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
+import type { PortInfo, ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
@@ -23,6 +23,7 @@ import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, 
 import { sessionStateOrLostCodexPane } from "./resume";
 import { launchTaskPty } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached } from "./task-state";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 
 export async function openFileBrowser(params: { taskId: string; projectId: string }): Promise<{ notInstalled: true; installCommand: string; linuxHint?: boolean } | void> {
 	log.info("→ openFileBrowser", params);
@@ -131,6 +132,13 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 
 		const { task: foundTask, project: foundProject } = await findTaskAcrossProjects(params.taskId);
 
+		// A view that mounted before it knew the task's host asks for a terminal a harness task never has:
+		// nothing to launch, and nothing to complain about.
+		if (foundTask && isDev3Variant(foundTask)) {
+			log.info("Harness task — no terminal to restore", { taskId: params.taskId.slice(0, 8) });
+			return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
+		}
+
 		// A hibernated task is never auto-restored: opening it must not undo the
 		// hibernation. Report the frozen state so the renderer offers an explicit
 		// wake (plain shell or resume the agent's conversation) instead.
@@ -223,7 +231,7 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 	return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
 }
 
-export async function getProjectPtyUrl(params: { projectId: string }): Promise<string> {
+export async function getProjectPtyUrl(params: { projectId: string }): Promise<ProjectPtyAttach> {
 	const sessionKey = `project-${params.projectId}`;
 	log.info("→ getProjectPtyUrl", {
 		projectId: params.projectId.slice(0, 8),
@@ -237,6 +245,7 @@ export async function getProjectPtyUrl(params: { projectId: string }): Promise<s
 		pty.destroySession(sessionKey);
 	}
 
+	let created = false;
 	if (!pty.hasSession(sessionKey)) {
 		const project = await data.getProject(params.projectId);
 		// Virtual ("Operations") boards have no repo and no stable project folder
@@ -251,11 +260,13 @@ export async function getProjectPtyUrl(params: { projectId: string }): Promise<s
 			throw new Error(`Project path does not exist: ${project.path}`);
 		}
 		const env = buildProjectTerminalEnv(project, await repoConfig.resolveProjectEnv(project, project.path));
+		// After an app restart the map is empty but tmux may still hold the shell: attaching to it is not a start.
+		created = !(await isProjectTerminalRunning(params));
 		pty.createSession(sessionKey, params.projectId, project.path, getUserShell(), env, DEFAULT_TMUX_SOCKET, "project");
 	}
 
-	log.info("← getProjectPtyUrl", { sessionKey });
-	return ptyWsUrl(pty.getPtyPort(), sessionKey);
+	log.info("← getProjectPtyUrl", { sessionKey, created });
+	return { url: ptyWsUrl(pty.getPtyPort(), sessionKey), created };
 }
 
 const PROJECT_TERMINAL_GONE_TIMEOUT_MS = 2000;
@@ -278,9 +289,14 @@ export async function destroyProjectTerminal(params: { projectId: string }): Pro
 	log.info("← destroyProjectTerminal done");
 }
 
+/** The header dot's cheap read: one `has-session`, no pane or process probe. */
+export async function isProjectTerminalRunning(params: { projectId: string }): Promise<boolean> {
+	return tmux.hasSession(`=${projectTerminalSessionName(params.projectId)}`, { socket: DEFAULT_TMUX_SOCKET });
+}
+
 export async function getProjectTerminalState(params: { projectId: string }): Promise<ProjectTerminalState> {
 	const sessionName = projectTerminalSessionName(params.projectId);
-	if (!(await tmux.hasSession(`=${sessionName}`, { socket: DEFAULT_TMUX_SOCKET }))) {
+	if (!(await isProjectTerminalRunning(params))) {
 		return { running: false, busyCommands: [] };
 	}
 	try {

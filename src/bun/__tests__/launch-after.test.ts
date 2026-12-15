@@ -40,7 +40,10 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-import { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, prerequisiteVariant, satisfyingMember, setLaunchAfterPreApproved, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } from "../launch-after";
+// An earlier file in the same vm worker may have loaded launch-after against its own
+// `../data` mock; drop that cached graph so this file's mocks apply.
+vi.resetModules();
+const { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, prerequisiteVariant, satisfyingMember, setLaunchAfterPreApproved, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } = await import("../launch-after");
 
 const project = { id: "proj-1", path: "/repo" } as never;
 
@@ -518,6 +521,16 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		expect(satisfyingMember(cond({ until: "merged" }), members)?.id).toBe("a3");
 		expect(satisfyingMember(cond(), [members[0]!])?.id).toBe("a");
 		expect(satisfyingMember(cond(), [])).toBeNull();
+	});
+
+	it("follows the variant that completed first when several have, whatever their board order", () => {
+		const members = [
+			task({ id: "late", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T12:00:00.000Z" }),
+			task({ id: "early", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T11:00:00.000Z" }),
+			task({ id: "legacy", groupId: "g", status: "completed" }),
+		];
+		expect(satisfyingMember(cond({ taskId: "late" }), members)?.id).toBe("early");
+		expect(satisfyingMember(cond(), [members[2]!, members[0]!])?.id).toBe("late");
 	});
 
 	it("starts now on the inherited agent too", async () => {

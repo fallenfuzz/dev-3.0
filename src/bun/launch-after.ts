@@ -5,6 +5,7 @@ import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../sha
 import { dependencyWouldCycle, summarizeDependencies } from "../shared/task-dependencies";
 import * as data from "./data";
 import { createLogger } from "./logger";
+import { isHiddenHarnessTask } from "./harness-visibility";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 
 const log = createLogger("launch-after");
@@ -68,11 +69,17 @@ export function evaluateLaunchAfter(cond: LaunchAfter, members: Task[]): LaunchA
 	return prNumbers.length ? { kind: "probe", prNumbers } : { kind: "abandon", reason: "no-pr" };
 }
 
-/** The prerequisite run the waiting task follows: the one a probe saw merge, the merged or completed member, else the armed task. */
+/** The prerequisite run the waiting task follows: the one a probe saw merge, the merged member, the first to complete, else the armed task. */
 export function satisfyingMember(cond: LaunchAfter, members: Task[], satisfiedById?: string): Task | null {
 	const probed = satisfiedById ? members.find((t) => t.id === satisfiedById) : undefined;
-	const done = probed ?? (cond.until === "merged" ? members.find(isPrMerged) : members.find((t) => t.status === "completed"));
+	const done = probed ?? (cond.until === "merged" ? members.find(isPrMerged) : firstCompleted(members));
 	return done ?? members.find((t) => t.id === cond.taskId) ?? members[0] ?? null;
+}
+
+/** The member that reached Completed first, the one that fired the condition. Board order breaks ties and missing times. */
+function firstCompleted(members: Task[]): Task | undefined {
+	const at = (t: Task) => Date.parse(t.statusEnteredAt ?? t.movedAt ?? "") || Infinity;
+	return members.filter((t) => t.status === "completed").reduce<Task | undefined>((best, t) => (best && at(best) <= at(t) ? best : t), undefined);
 }
 
 /** The agent, config and login `prereq` ran on, as a launch variant; null when it ran on plain defaults. A run Auto routed inherits Auto, not its pick. */
@@ -387,10 +394,11 @@ function scheduleProbe(project: Project, task: Task, cond: LaunchAfter, prNumber
  * One scheduler tick over a project's tasks. Makes no network call unless a merge is
  * unknown, and never waits on one: GitHub probes run in the background, a few at a time.
  */
+/** `tasks` is every task, hidden harness ones included: they can be prerequisites, never waiters. */
 export async function tickLaunchAfter(project: Project, tasks: Task[], now = Date.now()): Promise<void> {
 	for (const task of tasks) {
 		const cond = task.launchAfter;
-		if (!cond) continue;
+		if (!cond || isHiddenHarnessTask(task)) continue;
 		try {
 			// Started some other way: the condition has nothing left to start.
 			if (task.status !== "todo") {

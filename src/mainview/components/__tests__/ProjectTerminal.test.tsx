@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import ProjectTerminal from "../ProjectTerminal";
+import ProjectTerminal, { PROJECT_SHELL_EARLY_EXIT_MS } from "../ProjectTerminal";
 import { I18nProvider } from "../../i18n";
 import { requestTerminalPaste } from "../../terminal-paste-request";
 import { api } from "../../rpc";
@@ -15,7 +15,7 @@ vi.mock("../../rpc", () => ({
 	isElectrobun: false,
 	api: {
 		request: {
-			getProjectPtyUrl: vi.fn().mockResolvedValue("ws://localhost:1234"),
+			getProjectPtyUrl: vi.fn().mockResolvedValue({ url: "ws://localhost:1234", created: true }),
 			destroyProjectTerminal: vi.fn().mockResolvedValue(undefined),
 			getProjectTerminalState: vi.fn().mockResolvedValue({ running: true, busyCommands: [] }),
 			listExplorerDirectory: vi.fn().mockResolvedValue({ root: "/home/user/project", relPath: "", entries: [] }),
@@ -291,13 +291,82 @@ describe("ProjectTerminal - ending the session", () => {
 		expect(onBack).not.toHaveBeenCalled();
 	});
 
-	it("returns to the board when every shell exits, instead of offering Restart", async () => {
+	it("returns to the board with a notice when every shell exits after the start", async () => {
 		const { onBack } = renderTerminal();
 		await screen.findByTestId("terminal-view");
-		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "other" } })); });
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + PROJECT_SHELL_EARLY_EXIT_MS + 1);
+		try {
+			act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "other" } })); });
+			expect(onBack).not.toHaveBeenCalled();
+			act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		} finally {
+			now.mockRestore();
+		}
+		expect(onBack).toHaveBeenCalledTimes(1);
+		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { source: "terminal" });
+		expect(screen.queryByText("Try again")).not.toBeInTheDocument();
+	});
+
+	it("leaves through onSessionGone, not onBack, so history can drop the screen", async () => {
+		const onBack = vi.fn();
+		const onSessionGone = vi.fn();
+		const user = userEvent.setup();
+		render(
+			<I18nProvider>
+				<ProjectTerminal projectId="p1" projectPath="/home/user/project" projectName="project" onBack={onBack} onSessionGone={onSessionGone} />
+			</I18nProvider>,
+		);
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(onSessionGone).toHaveBeenCalledTimes(1);
 		expect(onBack).not.toHaveBeenCalled();
+	});
+
+	it("keeps an error screen when the shell dies right after it opened", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		expect(onBack).not.toHaveBeenCalled();
+		expect(toast.info).not.toHaveBeenCalled();
+		expect(screen.getByText("Could not open the Repo terminal")).toBeInTheDocument();
+		expect(screen.getByText(/exited right after it started/)).not.toHaveClass("streamer-private");
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it("leaves with a notice when a reattached shell exits at once, since it did not just start", async () => {
+		request.getProjectPtyUrl.mockResolvedValueOnce({ url: "ws://localhost:1234", created: false });
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
 		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
 		expect(onBack).toHaveBeenCalledTimes(1);
-		expect(screen.queryByText("Restart")).not.toBeInTheDocument();
+		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { source: "terminal" });
+		expect(screen.queryByText("Could not open the Repo terminal")).not.toBeInTheDocument();
+	});
+
+	it("keeps the error screen when the shell dies before the open request answers", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let answer!: (value: { url: string; created: boolean }) => void;
+		request.getProjectPtyUrl.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const { onBack } = renderTerminal();
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		await act(async () => { answer({ url: "ws://localhost:1234", created: true }); });
+		expect(onBack).not.toHaveBeenCalled();
+		expect(screen.getByText("Could not open the Repo terminal")).toBeInTheDocument();
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
+		warn.mockRestore();
+	});
+
+	it("shows why opening failed and opens again from Try again", async () => {
+		request.getProjectPtyUrl.mockRejectedValueOnce(new Error("no tmux server"));
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const user = userEvent.setup();
+		renderTerminal();
+		expect(await screen.findByText("Could not open the Repo terminal")).toBeInTheDocument();
+		expect(screen.getByText("no tmux server")).toHaveClass("streamer-private");
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByTestId("terminal-view")).toBeInTheDocument();
+		error.mockRestore();
 	});
 });

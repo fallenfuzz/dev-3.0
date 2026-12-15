@@ -43,6 +43,13 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
+	it("refuses a dev3 task in plain words before asking anybody, never pointing at agent resume", async () => {
+		const error = await spawnCliAgent({ ...options(), task: { ...task, agentId: "builtin-dev3" } }).catch((e: Error) => e);
+		expect(String(error)).toContain("dev3's own harness and has no terminal");
+		expect(String(error)).not.toContain("agent resume");
+		expect(push).not.toHaveBeenCalled();
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
 	it("uses the global preset and default account rather than the target task's account", async () => {
 		const pending = spawnCliAgent({ ...options(), task: { ...task, accountId: "task-account" }, choice: { agentId: null, configId: null } });
 		await answer(true);
@@ -101,6 +108,11 @@ describe("managed CLI agent spawning", () => {
 		expect(push.mock.calls[0][1]).toMatchObject({ canAddVariants: false, requesterSeq: 1, spawn: { choice: { agentId: "agent-1" }, prompt: "Review only" } });
 		expect(await pending).toEqual({ approved: false });
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
+	it("names the asker's own board so streamer mode masks it, even when the target sits on another board", async () => {
+		const asker = { ...task, id: "task-asker", seq: 4, title: "Asker", projectId: "project-sensitive" } as Task;
+		const pending = spawnCliAgent(options(asker)); await answer(false); await pending;
+		expect(push.mock.calls[0][1]).toMatchObject({ requesterSeq: 4, requesterTitle: "Asker", requesterProjectId: "project-sensitive", projectId: project.id });
 	});
 	it("uses the user's selected account (a slot, none, or Auto for Claude/Codex) and returns the pane identity", async () => {
 		for (const accountId of ["slot-1", null, "auto"]) {

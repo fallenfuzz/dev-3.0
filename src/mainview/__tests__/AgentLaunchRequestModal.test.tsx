@@ -56,7 +56,12 @@ vi.mock("../components/AgentConfigPicker", () => ({
 }));
 
 // The account pill has its own suite; this stub shows the value and offers one pick.
+const dev3Blocked = vi.hoisted(() => ({ value: false, rows: [] as unknown[] }));
 vi.mock("../components/AgentAccountIndicator", () => ({
+	useDev3LaunchBlocked: (rows: unknown[]) => {
+		dev3Blocked.rows = rows;
+		return dev3Blocked.value;
+	},
 	default: ({ value, onSelect, allowAuto }: { value?: string | null; onSelect?: (id: string | null) => void; allowAuto?: boolean }) => (
 		<button type="button" data-testid="account-pill" data-allow-auto={String(allowAuto)} onClick={() => onSelect?.("acct-2")}>
 			{value === undefined ? "default" : value === null ? "system" : value}
@@ -312,6 +317,20 @@ describe("AgentLaunchRequestModal", () => {
 		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task with a plain shell" })).toBeInTheDocument();
 		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("no agent");
 		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent("Wake with a plain shell");
+	});
+
+	it("shows a dev3 task's wake and hibernate without promising a terminal", async () => {
+		const { unmount } = renderModal(makeRequest({ canAddVariants: false, autoApproveAt: Date.now() + 5 * 60_000, sessionAction: { kind: "wake-dev3" } }));
+		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task" })).toBeInTheDocument();
+		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("answers the messages that waited");
+		expect(screen.getByTestId("agent-launch-countdown")).toHaveTextContent(/Wakes on its own in/);
+		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent(/^Wake$/);
+		unmount();
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1, dev3: true } }));
+		await screen.findByRole("heading", { name: "Agent wants to hibernate this task" });
+		const body = screen.getByTestId("agent-launch-session-action");
+		expect(body).toHaveTextContent("messages sent meanwhile wait until you wake it");
+		expect(body).not.toHaveTextContent("terminal");
 	});
 
 	it("shows a close-extra-agent request that names the agent and keeps the conversation", async () => {
@@ -758,4 +777,79 @@ describe("AgentLaunchRequestModal — variants", () => {
 			setSensitiveProjectIds([], true);
 		}
 	});
+
+	it("blurs the reason, the spawn prompt and its tab for a task on a sensitive board", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["proj-1"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Secret reason" }, spawn: { choice, prompt: "Secret prompt", handoff: false, window: "Secret tab" } }));
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+			expect(screen.getByText("Secret prompt").className).toContain("streamer-private");
+			expect(screen.getByText("Opens in a separate tab: Secret tab").className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+
+	it("blurs the asker's line and reason when only the asker's board is sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["asker-board"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ requesterProjectId: "asker-board", reason: { text: "Asker reason" }, spawn: { choice, prompt: "Target prompt", handoff: false } }));
+			expect((await screen.findByText("Asker reason")).className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+			expect(screen.getByText("Target prompt").className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+
+	it("leaves the reason and the spawn prompt readable for a board that is not sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["other-board"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
+			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
+			expect(screen.getByText("Open prompt").className).not.toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
 });
+
+describe("AgentLaunchRequestModal — dev3", () => {
+	const DEV3 = { id: "builtin-dev3", name: "dev3", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }], defaultConfigId: "dev3-never-ask" };
+	beforeEach(() => {
+		vi.clearAllMocks();
+		dev3Blocked.value = false;
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([...AGENTS, DEV3] as never);
+		vi.mocked(api.request.getGlobalSettings).mockResolvedValueOnce({
+			...SETTINGS, experimentalOwnHarness: true, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes",
+		} as never);
+	});
+
+	it("starts a task launch on the dev3 launch default", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes" }] }));
+	});
+
+	it("blocks approval and holds the countdown while a dev3 row has no signed-in account (review-2583 W5)", async () => {
+		dev3Blocked.value = true;
+		renderModal(makeRequest({ autoApproveAt: Date.now() + 60_000 }));
+		await waitFor(() => expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-1" }));
+		expect(screen.getByTestId("agent-launch-accept")).toBeDisabled();
+	});
+});
+

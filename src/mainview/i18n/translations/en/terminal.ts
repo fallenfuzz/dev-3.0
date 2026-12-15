@@ -275,9 +275,10 @@ const terminal = {
 	"projectTerminal.open": "Repo",
 	"projectTerminal.close": "Close Repo",
 	"projectTerminal.tooltip": "Repo: a terminal and the files of the project root",
-	"projectTerminal.sessionEnded": "Terminal session ended",
-	"projectTerminal.sessionEndedDesc": "The terminal process has exited. Click restart to open a new session.",
-	"projectTerminal.restart": "Restart",
+	"projectTerminal.openFailed": "Could not open the Repo terminal",
+	"projectTerminal.exitedAtStart": "The shell exited right after it started. Check your shell and its startup files.",
+	"projectTerminal.tryAgain": "Try again",
+	"projectTerminal.shellExited": "Repo shell exited",
 	"projectTerminal.label": "Repo",
 	"projectTerminal.backToBoard": "Back to Board",
 	"projectTerminal.shortcutHint": "\u2318`",
@@ -288,7 +289,7 @@ const terminal = {
 	"projectTerminal.endConfirmMessage": "Still running: {commands}. Ending the session stops everything in it.",
 	"projectTerminal.endConfirmUnknown": "dev3 could not check what runs in this terminal. Ending the session stops everything in it.",
 	"projectTerminal.endFailed": "Could not end the Repo session: {error}",
-	"projectTerminal.running": "Repo: a shell is still running",
+	"projectTerminal.running": "A shell is still running",
 
 	// Quick Shell (built-in Operations shell in $HOME)
 	"quickShell.open": "Quick Shell",

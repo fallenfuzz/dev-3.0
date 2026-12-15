@@ -10,6 +10,7 @@ import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
@@ -44,6 +45,7 @@ import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
+import { forgetHeldAgentRequests, recordHeldAgentRequests } from "../agent-requests";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
@@ -1003,6 +1005,27 @@ async function openImageFile(params: { path: string }): Promise<void> {
 	Utils.openPath(params.path);
 }
 
+async function revealImageFile(params: { path: string }): Promise<void> {
+	log.info("→ revealImageFile", { path: params.path });
+	if (!isFullyQualifiedPath(params.path, process.platform)) {
+		throw new Error("Invalid file path");
+	}
+	if (!existsSync(params.path)) throw new Error("File not found");
+	Utils.showItemInFolder(params.path);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** The renderer converts to PNG first: the native clipboard takes PNG only, and WKWebView's own clipboard write loses the click gesture across that async step. */
+async function copyImageToClipboard(params: { pngBase64: string }): Promise<void> {
+	const bytes = new Uint8Array(Buffer.from(params.pngBase64, "base64"));
+	if (bytes.length < PNG_SIGNATURE.length || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) {
+		throw new Error("Not a PNG image");
+	}
+	log.info("→ copyImageToClipboard", { bytes: bytes.length });
+	Utils.clipboardWriteImage(bytes);
+}
+
 async function openFolder(params: { path: string }): Promise<void> {
 	log.info("→ openFolder", { path: params.path });
 	if (!isFullyQualifiedPath(params.path, process.platform)) {
@@ -1063,10 +1086,13 @@ function resolveZedCli(): string | null {
 	return null;
 }
 
-/** The apps a path may open in: the built-in defaults, then the user's own from Settings. */
+/**
+ * The apps a path may open in: the built-in defaults, then the user's own from Settings. The user's are
+ * filtered again here, because an older dev3 on the machine writes the same file without checking them.
+ */
 async function knownExternalApps(): Promise<ExternalApp[]> {
 	const settings = await loadSettings();
-	return [...DEFAULT_EXTERNAL_APPS, ...(settings.externalApps ?? [])];
+	return [...DEFAULT_EXTERNAL_APPS, ...launchableExternalApps(settings.externalApps ?? [])];
 }
 
 /**
@@ -1083,9 +1109,6 @@ async function openInApp(params: { appId: string; path: string }): Promise<void>
 		throw new Error("Unknown app");
 	}
 	const appName = app.macAppName;
-	if (!appName || appName.includes("/")) {
-		throw new Error("Invalid app name");
-	}
 	if (appName === "Finder") {
 		spawn(["open", params.path], { stdout: "ignore", stderr: "ignore" });
 		return;
@@ -1207,10 +1230,12 @@ export const appHandlers = {
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);
+		recordHeldAgentRequests(beat.clientId, beat.heldRequestIds);
 	},
 	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
 		forgetRendererClient(clientId);
 		forgetClientBeat(clientId);
+		forgetHeldAgentRequests(clientId);
 	},
 	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
 		const clean = sanitizePageMemoryCounters(counters);
@@ -1268,6 +1293,8 @@ export const appHandlers = {
 	openArtifactInBrowser,
 	createArtifactLink,
 	openImageFile,
+	revealImageFile,
+	copyImageToClipboard,
 	openFolder,
 	openInApp,
 	openSystemSettings,
