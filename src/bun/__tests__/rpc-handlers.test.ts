@@ -966,7 +966,9 @@ describe("runCleanupScript", () => {
 
 			expect(git.resolveReadOnlyCompareRef).toHaveBeenCalledWith("/Users/me/repo", "master");
 			expect(git.resolveCompareRef).not.toHaveBeenCalled();
-			expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][2].taskDescription).toBe("diff against origin/master");
+			// A user-chosen Operations folder is shared, so the prompt also gets this task's own review scope.
+			const description = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][2].taskDescription;
+			expect(description.startsWith("diff against origin/master\n\nNO REVIEW SCOPE")).toBe(true);
 		});
 	});
 
@@ -18246,7 +18248,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 			"builtin-claude",
 			"claude-bypass-sonnet",
 			expect.objectContaining({
-				taskDescription: expect.stringContaining("Review all changes on this branch"),
+				taskDescription: expect.stringContaining("Review this task's changes"),
 			}),
 			expect.anything(),
 		);
@@ -18264,7 +18266,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 			"builtin-claude",
 			"claude-auto-opus5-xhigh",
 			expect.objectContaining({
-				taskDescription: expect.stringContaining("Review all changes on this branch"),
+				taskDescription: expect.stringContaining("Review this task's changes"),
 			}),
 			expect.anything(),
 		);
