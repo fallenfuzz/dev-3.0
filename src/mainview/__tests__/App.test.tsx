@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
@@ -3008,6 +3009,37 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
 		});
 
+		/** A preparation-failed toast about a task on the other board (p2) while p1 is open. */
+		function failPreparationOffBoard() {
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:taskPreparationFailed", {
+					detail: { taskId: "t-far", projectId: "p2", taskTitle: "Far task", error: "boom" },
+				}));
+			});
+			return screen.findByRole("button", { name: /Couldn't prepare "Far task"/ });
+		}
+
+		it("says an off-board toast's task is gone when it was deleted before the click", async () => {
+			mockBoards({ p2: [] });
+			await renderWithBoard();
+			await userEvent.click(await failPreparationOffBoard());
+
+			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
+			expect(api.request.getTasks).toHaveBeenCalledWith({ projectId: "p2" });
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
+		it("opens an off-board toast's finished task as its card, not as a live task", async () => {
+			mockBoards({ p2: [{ id: "t-far", status: "completed" }] });
+			await renderWithBoard();
+			await userEvent.click(await failPreparationOffBoard());
+
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-detail-id", "t-far");
+			});
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
 		it("opens a CLI toast's task as its board card while it is still tearing down", async () => {
 			mockBoards({ p1: [{ id: "t-closing", status: "review-by-user", runtimeState: { runtime: "tearing-down" } } as never] });
 			await renderWithBoard();
@@ -4903,7 +4935,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 				expect(opts.reason).toEqual({ text: "••••••", from: { seq: 3, title: "••••••" } });
 			});
@@ -4947,7 +4979,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("Alpha #3 asks to cancel •••••• #12");
+				expect(plainTaskLinks(opts.title)).toBe("Alpha #3 asks to cancel •••••• #12");
 				expect(`${opts.title} ${opts.message}`).not.toMatch(/Secret/);
 			});
 
@@ -5002,7 +5034,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 			});
 
@@ -5017,7 +5049,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
-				expect(vi.mocked(confirm).mock.calls[0][0].title).toBe("Secret #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(vi.mocked(confirm).mock.calls[0][0].title)).toBe("Secret #3 asks to cancel Alpha #12");
 			});
 		});
 

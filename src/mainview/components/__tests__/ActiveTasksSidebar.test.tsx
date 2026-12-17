@@ -180,6 +180,63 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(lit()).toEqual([]);
 	});
 
+	it("a lifted row swallows presses and scrolling, so they answer neither the dialog nor the row", async () => {
+		const { api } = await import("../../rpc");
+		vi.mocked(api.request.setTaskHidden).mockClear();
+		const navigate = vi.fn();
+		// The panel is present and the rows have no layout, so the row counts as clear of it: lifted.
+		const panel = document.createElement("div");
+		panel.setAttribute("data-confirm-panel", "");
+		document.body.appendChild(panel);
+		try {
+			render(
+				<I18nProvider>
+					<ActiveTasksSidebar project={project} tasks={[makeTask(), makeTask({ id: "t2", seq: 495, hidden: true })]} dispatch={vi.fn()}
+						navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+				</I18nProvider>,
+			);
+			await userEvent.click(screen.getByTestId("sidebar-show-hidden"));
+			act(() => { showCompletionAskOnScreen({ taskId: "t2", projectId: "p1" }); });
+			const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
+			expect(row.getAttribute("data-completion-ask-on-screen")).toBe("lifted");
+			// The row itself takes the press (its children do not), and a lit hidden row is not dimmed.
+			expect(row.className.split(/\s+/)).not.toContain("pointer-events-none");
+			expect(row.className).toContain("[&_*]:pointer-events-none");
+			expect(row.className.split(/\s+/)).not.toContain("opacity-60");
+
+			const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+			row.dispatchEvent(press);
+			expect(press.defaultPrevented).toBe(true);
+			const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 });
+			row.dispatchEvent(wheel);
+			expect(wheel.defaultPrevented).toBe(true);
+			fireEvent.click(row);
+			fireEvent.contextMenu(row);
+			expect(row.tabIndex).toBe(-1);
+			fireEvent.keyDown(row, { key: "Enter" });
+			fireEvent.click(screen.getByTestId("sidebar-task-hidden-toggle-t2"));
+			expect(navigate).not.toHaveBeenCalled();
+			expect(api.request.setTaskHidden).not.toHaveBeenCalled();
+			expect(screen.queryByRole("menu")).toBeNull();
+		} finally {
+			panel.remove();
+		}
+	});
+
+	it("keeps a hibernated row's grayscale on its content while it is lit", async () => {
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={[makeTask({ hibernated: true })]} dispatch={vi.fn()}
+					navigate={vi.fn()} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+		await userEvent.click(screen.getByTestId("sidebar-show-hidden"));
+		act(() => { showCompletionAskOnScreen({ taskId: "t1", projectId: "p1" }); });
+		const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
+		expect(row.className).toContain("[&>*]:grayscale");
+		expect(row.className).toContain("ring-accent-emphasis");
+	});
+
 	it("explains how to reveal tasks when every active task is hidden", () => {
 		render(
 			<I18nProvider>
@@ -2479,7 +2536,7 @@ describe("ActiveTasksSidebar — revealing the selected task", () => {
 	});
 });
 
-describe("ActiveTasksSidebar — row context menu", () => {
+describe("ActiveTasksSidebar — row signals and context menu", () => {
 	function renderRow(task: Task = makeTask(), navigate = vi.fn()) {
 		return render(
 			<I18nProvider>
@@ -2496,6 +2553,43 @@ describe("ActiveTasksSidebar — row context menu", () => {
 			</I18nProvider>,
 		);
 	}
+
+	it("shows the limit next to the number without inventing a reset", () => {
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: {}, seq: 41 }));
+		expect(within(row.container).getByText("#41").nextElementSibling).toHaveTextContent("Limit");
+		expect(within(row.container).getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription("Limit");
+	});
+
+	it("hides the usage limit after the task resumes", () => {
+		const row = renderRow(makeTask({ status: "in-progress", usageLimit: {} }));
+		expect(within(row.container).queryByText("Limit")).toBeNull();
+	});
+
+	it("keeps the usage limit without an elapsed time", () => {
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: 1 } }));
+		expect(within(row.container).getByText("Limit")).toBeInTheDocument();
+	});
+
+	it("shows only the local time for a usage limit resetting today", () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date(2026, 11, 16, 10));
+			const reset = new Date(2026, 11, 16, 15, 40);
+			const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: reset.getTime() } }));
+			expect(within(row.container).getByText(/Limit until 03:40 PM/)).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("shows the local reset date and time for a later day", () => {
+		const reset = new Date();
+		reset.setDate(reset.getDate() + 2);
+		reset.setHours(15, 40, 0, 0);
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: reset.getTime() }, seq: 41 }));
+		const time = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(reset);
+		expect(within(row.container).getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription(`Limit until ${time}`.replace(/\s+/g, " "));
+	});
 
 	it("opens the task menu on right-click and closes the terminal preview", async () => {
 		renderRow();

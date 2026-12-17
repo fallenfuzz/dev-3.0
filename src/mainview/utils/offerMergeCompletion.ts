@@ -91,7 +91,7 @@ function resolveContext(context: MergeCompletionContext) {
 		projectId: context.projectId,
 		taskTitle: context.taskTitle,
 		branchName: context.branchName,
-		info: taskDialogInfoFromSubject(context.taskTitle, context.projectId, context.subject),
+		info: taskDialogInfoFromSubject(context.taskTitle, context.projectId, context.subject, context.taskId),
 	};
 }
 
@@ -125,7 +125,7 @@ export async function offerMergeCompletion(
 	if (shouldPrompt === false) {
 		// The toast names the task, so a sensitive board on camera gets none.
 		if (shouldNotify && !isProjectSilencedForDisplay(projectId)) {
-			toast.info(t("app.branchMergedToast", { taskTitle }), { taskId });
+			toast.info(t("app.branchMergedToast", { taskTitle }), { taskId, projectId });
 			return "notified";
 		}
 		return "suppressed";

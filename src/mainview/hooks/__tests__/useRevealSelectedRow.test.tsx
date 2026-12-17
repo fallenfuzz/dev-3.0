@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { computeRevealScrollTop, useRevealRowWhile, useRevealSelectedRow } from "../useRevealSelectedRow";
+import { computeRevealScrollTop, useRevealSelectedRow } from "../useRevealSelectedRow";
+import { useRevealRowWhile } from "../useRevealRowWhile";
 
 /** Container viewport: 0..200 in client coords, with a 20px sticky tier header. */
 const CONTAINER_TOP = 0;
@@ -207,7 +208,7 @@ describe("useRevealRowWhile", () => {
 		return (
 			<>
 			{panelLeft !== undefined && (
-				<div data-tour-anchor="confirm.dialog" data-rect={JSON.stringify({ top: 100, bottom: 300, left: panelLeft, right: panelLeft + 544 })} />
+				<div data-confirm-panel data-rect={JSON.stringify({ top: 100, bottom: 300, left: panelLeft, right: panelLeft + 544 })} />
 			)}
 			<div
 				ref={(el) => {
@@ -258,5 +259,102 @@ describe("useRevealRowWhile", () => {
 	it("leaves a row already in view alone", () => {
 		render(<AskHarness askId="b" token={{}} />);
 		expect((screen.getByTestId("list") as HTMLDivElement).scrollTop).toBe(0);
+	});
+});
+
+describe("useRevealSelectedRow with useRevealRowWhile on one list", () => {
+	const BASE = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+	let frames = new Map<number, FrameRequestCallback>();
+	let nextFrame = 1;
+	const flushFrames = () => {
+		const due = [...frames.values()];
+		frames = new Map();
+		for (const cb of due) cb(0);
+	};
+	beforeEach(() => {
+		frames = new Map();
+		vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+			frames.set(nextFrame, cb);
+			return nextFrame++;
+		});
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+		// Rows follow the list's live scrollTop, so both hooks measure the same layout.
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			const el = this as HTMLElement;
+			const list = el.closest<HTMLElement>("[data-testid=list]");
+			const index = el.dataset.index;
+			const offset = Number(list?.dataset.offset ?? 0);
+			const top = index !== undefined && list ? offset + Number(index) * ROW_HEIGHT - list.scrollTop : 0;
+			const bottom = index !== undefined ? top + ROW_HEIGHT : el === list ? CONTAINER_BOTTOM : 0;
+			return { top, bottom, height: bottom - top, left: 0, right: 240, width: 240, x: 0, y: top, toJSON() {} } as DOMRect;
+		});
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function Both({ order, askId, token, offset = 0 }: { order: string[]; askId: string | null; token: object | null; offset?: number }) {
+		const listRef = useRef<HTMLDivElement>(null);
+		const selected = order.indexOf("a");
+		useRevealSelectedRow(listRef, "a", `a:${selected}`);
+		const ask = askId ? order.indexOf(askId) : -1;
+		useRevealRowWhile(listRef, askId, token, ask >= 0 ? `${askId}:${ask}` : null);
+		return (
+			<div ref={listRef} data-testid="list" data-offset={offset}>
+				{order.map((id, i) => <div key={id} data-task-id={id} data-index={i} />)}
+			</div>
+		);
+	}
+
+	it("replays a reorder of the selected row that landed while the ask held the list", () => {
+		const token = {};
+		const view = render(<Both order={BASE} askId={null} token={null} />);
+		const list = screen.getByTestId("list") as HTMLDivElement;
+		view.rerender(<Both order={BASE} askId="k" token={token} />);
+		// Row k spans 400..440 against a 200px viewport.
+		expect(list.scrollTop).toBe(240);
+		// The browser reports the ask's own scroll; it must not read as the user leaving row a.
+		fireEvent.scroll(list);
+		// Row a sinks to index 9 while the dialog is up; k keeps its place and stays in view.
+		const moved = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "a", "k", "l"];
+		view.rerender(<Both order={moved} askId="k" token={token} />);
+		expect(list.scrollTop).toBe(240);
+		// The dialog leaves: the old offset would put a at 360..400, so it is revealed once the hold ends.
+		view.rerender(<Both order={moved} askId={null} token={null} />);
+		expect(list.scrollTop).toBe(0);
+		flushFrames();
+		expect(list.scrollTop).toBe(200);
+	});
+
+	it("ignores the restore's own scroll event, which the browser fires a frame later", () => {
+		const token = {};
+		const view = render(<Both order={BASE} askId={null} token={null} />);
+		const list = screen.getByTestId("list") as HTMLDivElement;
+		view.rerender(<Both order={BASE} askId="k" token={token} />);
+		// Rows above a grow while the dialog is up: a moves off screen without changing its index.
+		view.rerender(<Both order={BASE} askId="k" token={token} offset={300} />);
+		view.rerender(<Both order={BASE} askId={null} token={null} offset={300} />);
+		// Scroll steps run before rAF callbacks: the restore's event lands while the list is still held.
+		fireEvent.scroll(list);
+		flushFrames();
+		// A real reorder later still reveals a: the restore did not read as the user leaving it.
+		const moved = ["b", "a", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+		view.rerender(<Both order={moved} askId={null} token={null} offset={300} />);
+		expect(list.scrollTop).toBe(180);
+	});
+
+	it("leaves a row the user had scrolled away from before the ask", () => {
+		const token = {};
+		const view = render(<Both order={BASE} askId={null} token={null} />);
+		const list = screen.getByTestId("list") as HTMLDivElement;
+		list.scrollTop = 100;
+		fireEvent.scroll(list);
+		view.rerender(<Both order={BASE} askId="k" token={token} />);
+		const moved = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "a", "k", "l"];
+		view.rerender(<Both order={moved} askId="k" token={token} />);
+		view.rerender(<Both order={moved} askId={null} token={null} />);
+		flushFrames();
+		expect(list.scrollTop).toBe(100);
 	});
 });

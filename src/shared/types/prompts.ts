@@ -1,6 +1,4 @@
-export const DEFAULT_REVIEW_PROMPT = `Review this task's changes.
-{reviewScope}
-
+export const DEFAULT_REVIEW_PROMPT = `Review all changes on this branch (use git diff against {baseBranch}).
 Focus on: bugs, logic errors, runtime failures, duplicated code, security issues.
 For medium/high severity: fix directly, run the type-check and the tests around the change, and commit only when they pass.
 For minor/cosmetic: leave alone. Do NOT break existing functionality.
